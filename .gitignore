@@ -1,0 +1,33 @@
+### 비밀값 (절대 올리지 않는다) ###
+.env
+.env.*
+!.env.example
+*.pem
+*.key
+
+### Gradle ###
+.gradle
+build/
+!gradle/wrapper/gradle-wrapper.jar
+!**/src/main/**/build/
+!**/src/test/**/build/
+
+### IntelliJ IDEA ###
+.idea
+*.iws
+*.iml
+*.ipr
+out/
+!**/src/main/**/out/
+!**/src/test/**/out/
+
+### VS Code ###
+.vscode/
+
+### 실행 중 생기는 파일 ###
+logs/
+uploads/
+
+### OS ###
+.DS_Store
+Thumbs.db

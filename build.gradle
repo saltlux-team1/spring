@@ -1,0 +1,45 @@
+plugins {
+    id 'java'
+    id 'org.springframework.boot' version '4.1.1'
+    id 'io.spring.dependency-management' version '1.1.7'
+}
+
+group = 'com.nagalge'
+version = '0.0.1-SNAPSHOT'
+description = 'nagalge-backend'
+
+java {
+    toolchain {
+        languageVersion = JavaLanguageVersion.of(21)
+    }
+}
+
+repositories {
+    mavenCentral()
+}
+
+dependencies {
+    // Spring Web
+    implementation 'org.springframework.boot:spring-boot-starter-webmvc'
+    testImplementation 'org.springframework.boot:spring-boot-starter-webmvc-test'
+
+    // 입력값 검증 (@Valid)
+    implementation 'org.springframework.boot:spring-boot-starter-validation'
+
+    // JPA, PostgreSQL: DB가 정해지면 아래 두 줄과 application.yml 의 DB 설정을 같이 주석 해제한다
+    // (DB 없이 풀면 서버가 켜지지 않는다)
+    // implementation 'org.springframework.boot:spring-boot-starter-data-jpa'
+    // runtimeOnly 'org.postgresql:postgresql'
+
+    // Swagger (API 문서 화면)
+    implementation 'org.springdoc:springdoc-openapi-starter-webmvc-ui:3.1.0'
+
+    // 서버 상태 확인 (/actuator/health)
+    implementation 'org.springframework.boot:spring-boot-starter-actuator'
+
+    testRuntimeOnly 'org.junit.platform:junit-platform-launcher'
+}
+
+tasks.named('test') {
+    useJUnitPlatform()
+}

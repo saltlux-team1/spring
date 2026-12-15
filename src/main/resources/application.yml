@@ -1,0 +1,36 @@
+spring:
+  application:
+    name: nagalge-backend
+
+  # 프로젝트 맨 위 폴더의 .env 를 읽는다. 없어도 서버는 켜진다
+  config:
+    import: "optional:file:.env[.properties]"
+
+  # DB 연결: DB가 정해지면 build.gradle 의 JPA 두 줄과 같이 주석 해제한다. 값은 .env 에 적는다
+  # datasource:
+  #   url: jdbc:postgresql://${DB_HOST}:${DB_PORT}/${DB_NAME}
+  #   username: ${DB_USERNAME}
+  #   password: ${DB_PASSWORD}
+  # jpa:
+  #   open-in-view: false
+  #   hibernate:
+  #     ddl-auto: validate   # 테이블을 자동으로 만들지 않고, 엔티티와 맞는지 확인만 한다
+
+server:
+  port: 8080
+
+# 요청을 허용할 화면(React) 주소. 여러 개면 쉼표로 나눈다
+cors:
+  allowed-origins: ${CORS_ALLOWED_ORIGINS:http://localhost:5173}
+
+# 서버 상태 확인 주소는 health 하나만 연다
+management:
+  endpoints:
+    web:
+      exposure:
+        include: health
+
+# 모든 로그에 요청 추적 번호(traceId)를 붙인다
+logging:
+  pattern:
+    correlation: "[%X{traceId:-}] "
