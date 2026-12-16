@@ -1,29 +1,12 @@
 package com.nagalge.domain.account.repository;
 
 import com.nagalge.domain.account.entity.Invitation;
+import com.nagalge.domain.account.entity.Member;
+import org.springframework.data.jpa.repository.JpaRepository;
+import java.util.List;
 
-import org.springframework.stereotype.Repository;
-
-import java.util.*;
-
-@Repository
-public class InvitationRepository {
-    private final Map<String, Invitation> invitations = new LinkedHashMap<>();
-
-    public void save(Invitation invitation) {
-        invitations.put(invitation.id, invitation);
-    }
-
-    public Collection<Invitation> all() {
-        return invitations.values();
-    }
-
-    public Invitation find(String id) {
-        return invitations.get(id);
-    }
-
-    public Invitation byToken(String token) {
-        String hash = Invitation.digest(token);
-        return all().stream().filter(i -> i.matches(hash)).findFirst().orElse(null);
-    }
+public interface InvitationRepository extends JpaRepository<Invitation, Long> {
+    Invitation findByDigest(String digest);
+    List<Invitation> findBySenderOrderById(Member sender);
+    List<Invitation> findByCaseId(String caseId);
 }

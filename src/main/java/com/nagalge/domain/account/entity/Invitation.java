@@ -5,24 +5,39 @@ import com.nagalge.domain.account.dto.AccountDto.Invite;
 import java.nio.charset.StandardCharsets;
 import java.security.*;
 import java.time.OffsetDateTime;
+import com.nagalge.global.config.IdConverter;
+import jakarta.persistence.Convert;
 import java.util.HexFormat;
 
+import jakarta.persistence.*;
+
+@Entity
+@Table(name = "invitations")
 public class Invitation {
-    public final String id, email, role, caseId;
-    public final Member.Company company;
-    public final Member sender;
+    @Id @GeneratedValue(strategy = GenerationType.IDENTITY)
+    private Long id;
+    @Version private Long version;
+
+    protected Invitation() {}
+
+    public String id() {
+        return id.toString();
+    }
+
+    public String email, role;
+    @Convert(converter = IdConverter.class) public String caseId;
+    @ManyToOne public Member.Company company;
+    @ManyToOne public Member sender;
     public OffsetDateTime sent;
     public String state = "pending";
     private String digest;
 
     public Invitation(
-            String id,
             String email,
             String role,
             String caseId,
             Member.Company company,
             Member sender) {
-        this.id = id;
         this.email = email;
         this.role = role;
         this.caseId = caseId;
@@ -41,10 +56,6 @@ public class Invitation {
         }
     }
 
-    public boolean matches(String hash) {
-        return digest.equals(hash);
-    }
-
     public String renew(OffsetDateTime now) {
         sent = now;
         state = "pending";
@@ -56,7 +67,7 @@ public class Invitation {
     public Invite view(OffsetDateTime now) {
         var end = sent.plusDays(1);
         return new Invite(
-                id,
+                id(),
                 email,
                 role,
                 state.equals("pending") && !now.isBefore(end) ? "expired" : state,

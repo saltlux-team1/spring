@@ -1,8 +1,24 @@
 package com.nagalge.domain.notification.entity;
 
 import java.time.OffsetDateTime;
+import com.nagalge.global.config.IdConverter;
+import jakarta.persistence.Convert;
 
+import jakarta.persistence.*;
+
+@Entity
+@Table(name = "notifications")
 public class Notification {
+    @Id @GeneratedValue(strategy = GenerationType.IDENTITY)
+    private Long id;
+    @Version private Long version;
+
+    protected Notification() {}
+
+    public String id() {
+        return id.toString();
+    }
+
     public record View(
             String id,
             String kind,
@@ -12,12 +28,24 @@ public class Notification {
             String rejectReason,
             boolean isRead) {}
 
-    public final String key, memberId, caseId, kind, id;
-    public final OffsetDateTime sendAt, due;
-    private final String reason;
+    @Column(name = "event_key")
+    public String key;
+    @Convert(converter = IdConverter.class) public String memberId;
+    @Convert(converter = IdConverter.class) public String caseId;
+    public String kind;
+    public OffsetDateTime sendAt, due;
+    private String reason;
     public OffsetDateTime readAt, nextAttempt;
     public int attempts;
-    public Mail mail;
+    private String recipient, content, deliveryId;
+
+    public Mail mail() {
+        return deliveryId == null ? null : new Mail(recipient, kind, content, deliveryId);
+    }
+
+    public void finish() {
+        recipient = content = deliveryId = null;
+    }
 
     public record Mail(String to, String kind, String content, String deliveryId) {
         @Override
@@ -26,31 +54,9 @@ public class Notification {
         }
     }
 
-    public Notification(
-            String key,
-            String id,
-            String memberId,
-            String caseId,
-            String kind,
-            OffsetDateTime sendAt,
-            OffsetDateTime due,
-            String reason,
-            Mail mail) {
-        this.key = key;
-        this.id = id;
-        this.memberId = memberId;
-        this.caseId = caseId;
-        this.kind = kind;
-        this.sendAt = sendAt;
-        this.nextAttempt = sendAt;
-        this.due = due;
-        this.reason = reason;
-        this.mail = mail;
-    }
-
     public View view(boolean access) {
         return new View(
-                id,
+                id(),
                 kind,
                 access ? caseId : null,
                 due,

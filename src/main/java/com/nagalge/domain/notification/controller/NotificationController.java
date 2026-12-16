@@ -10,6 +10,7 @@ import jakarta.validation.constraints.*;
 
 import org.springframework.http.*;
 import org.springframework.web.bind.annotation.*;
+import org.springframework.security.core.annotation.AuthenticationPrincipal;
 
 import java.time.*;
 import java.util.*;
@@ -27,7 +28,7 @@ public class NotificationController {
     @GetMapping
     @Operation(operationId = "listNotifications", summary = "내 웹 알림 조회")
     public Map<String, List<View>> list(
-            @CookieValue(value = "nagalge_session", required = false) String token) {
+            @AuthenticationPrincipal String token) {
         return Map.of("items", service.list(token));
     }
 
@@ -35,7 +36,7 @@ public class NotificationController {
     @ResponseStatus(HttpStatus.NO_CONTENT)
     @Operation(operationId = "markNotificationRead", summary = "알림 읽음 표시")
     public void read(
-            @CookieValue(value = "nagalge_session", required = false) String token,
+            @AuthenticationPrincipal String token,
             @PathVariable String notificationId) {
         service.read(token, notificationId);
     }

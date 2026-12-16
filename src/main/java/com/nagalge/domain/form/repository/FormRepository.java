@@ -1,28 +1,18 @@
 package com.nagalge.domain.form.repository;
 
-import com.nagalge.domain.form.entity.Form;
+import com.nagalge.domain.form.entity.*;
+import org.springframework.data.jpa.repository.*;
 
-import org.springframework.stereotype.Repository;
+public interface FormRepository extends JpaRepository<FormVersion, Long> {
+    FormVersion findFirstByCompanyIdOrderByVersionNoDesc(String company);
+    FormVersion findByCompanyIdAndVersionNo(String company, int version);
 
-import java.util.*;
+    @Query(value = "select nextval('form_question_id')", nativeQuery = true)
+    long next();
 
-@Repository
-public class FormRepository {
-    private final Map<String, List<Form>> forms = new HashMap<>();
-    private long sequence;
-
-    public String next() {
-        return Long.toString(++sequence);
-    }
-
-    public Form get(String company, Integer version) {
-        var history = forms.get(company);
-        if (history == null) return null;
-        if (version == null) return history.getLast();
-        return version > 0 && version <= history.size() ? history.get(version - 1) : null;
-    }
-
-    public void add(String company, Form form) {
-        forms.computeIfAbsent(company, k -> new ArrayList<>()).add(form);
+    default Form get(String company, Integer version) {
+        FormVersion row = version == null ? findFirstByCompanyIdOrderByVersionNoDesc(company)
+                : findByCompanyIdAndVersionNo(company, version);
+        return row == null ? null : row.view();
     }
 }
