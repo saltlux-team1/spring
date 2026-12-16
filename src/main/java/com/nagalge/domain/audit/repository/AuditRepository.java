@@ -1,31 +1,28 @@
 package com.nagalge.domain.audit.repository;
 
-import com.nagalge.domain.audit.entity.AuditLog;
-
-import org.springframework.stereotype.Repository;
-
+import com.nagalge.domain.audit.entity.AuditEntry;
+import org.springframework.data.jpa.repository.*;
+import org.springframework.data.domain.Pageable;
 import java.time.OffsetDateTime;
-import java.util.*;
+import java.util.List;
 
-@Repository
-public class AuditRepository {
-    private final NavigableMap<Long, AuditLog> entries = new TreeMap<>();
-    private long sequence;
+public interface AuditRepository extends JpaRepository<AuditEntry, Long> {
+    @Query("""
+            select a from AuditEntry a where a.id < :cursor
+              and (:company is null or a.companyId = :company)
+              and (:action is null or a.action = :action)
+              and a.occurredAt >= coalesce(:start, a.occurredAt)
+              and a.occurredAt <= coalesce(:end, a.occurredAt)
+            order by a.id desc
+            """)
+    List<AuditEntry> before(long cursor, String company, String action, OffsetDateTime start,
+                            OffsetDateTime end, Pageable page);
 
-    public synchronized String next() {
-        return Long.toString(++sequence);
-    }
+    boolean existsByCompanyIdAndActorMemberIdAndHandoverIdAndRequestKeyAndActionAndOccurredAtAfter(
+            String companyId, String actorId, String handoverId, java.util.UUID key, String action,
+            OffsetDateTime cutoff);
 
-    public synchronized void append(AuditLog log) {
-        if (entries.putIfAbsent(Long.valueOf(log.id()), log) != null)
-            throw new IllegalStateException();
-    }
-
-    public synchronized List<AuditLog> before(long cursor) {
-        return List.copyOf(entries.headMap(cursor, false).descendingMap().values());
-    }
-
-    public synchronized void expire(OffsetDateTime now) {
-        entries.values().removeIf(e -> !e.occurredAt().plusYears(1).isAfter(now));
-    }
+    @Modifying
+    @Query(value = "delete from audit_logs where occurred_at + interval '1 year' <= :now", nativeQuery = true)
+    void expire(OffsetDateTime now);
 }

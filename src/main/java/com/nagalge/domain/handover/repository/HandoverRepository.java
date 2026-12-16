@@ -1,33 +1,16 @@
 package com.nagalge.domain.handover.repository;
 
 import com.nagalge.domain.handover.entity.Handover;
+import com.nagalge.domain.account.service.Sessions;
+import org.springframework.data.jpa.repository.*;
+import java.time.OffsetDateTime;
+import java.util.List;
 
-import org.springframework.stereotype.Repository;
-
-import java.util.*;
-
-@Repository
-public class HandoverRepository {
-    private final Map<String, Handover> cases = new LinkedHashMap<>();
-    private long sequence;
-
-    public String next() {
-        return Long.toString(++sequence);
+public interface HandoverRepository extends JpaRepository<Handover, Long> {
+    default Handover find(String id) {
+        return findById(Sessions.parseId(id)).orElse(null);
     }
 
-    public void add(Handover h) {
-        cases.put(h.id, h);
-    }
-
-    public Handover find(String id) {
-        return cases.get(id);
-    }
-
-    public List<Handover> all() {
-        return List.copyOf(cases.values());
-    }
-
-    public void remove(String id) {
-        cases.remove(id);
-    }
+    List<Handover> findByOwnerCompanyIdOrderById(Long companyId);
+    List<Handover> findByDueLessThanEqual(OffsetDateTime now);
 }

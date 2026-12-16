@@ -3,84 +3,85 @@ package com.nagalge.domain.account.service;
 import static com.nagalge.global.exception.ErrorCode.*;
 
 import com.nagalge.domain.account.entity.*;
-import com.nagalge.domain.account.repository.AccountRepository;
+import com.nagalge.domain.account.repository.*;
 import com.nagalge.global.exception.BusinessException;
-
-import org.springframework.core.env.Environment;
 import org.springframework.scheduling.annotation.Scheduled;
 import org.springframework.stereotype.Service;
+import org.springframework.transaction.annotation.Transactional;
+import tools.jackson.databind.ObjectMapper;
 
 import java.time.*;
-import java.util.*;
+import java.util.UUID;
+import java.util.Map;
+import tools.jackson.core.type.TypeReference;
+import tools.jackson.databind.ObjectReader;
 import java.util.function.Supplier;
 
 @Service
+@Transactional
 public class Sessions {
-    private record Session(Member member, OffsetDateTime until) {}
-
-    private record Scope(String account, Member.Company company, String operation, UUID key) {}
-
-    private record Result(Object request, Object response, OffsetDateTime until) {}
-
-    private final Map<String, Session> sessions = new HashMap<>();
-    private final Map<Scope, Result> results = new HashMap<>();
     private final AccountRepository accounts;
-    private final boolean dev;
+    private final RequestResultRepository results;
+    private final ObjectMapper json;
 
-    public Sessions(AccountRepository accounts, Environment env) {
+    public Sessions(AccountRepository accounts, RequestResultRepository results, ObjectMapper json) {
         this.accounts = accounts;
-        dev = env.matchesProfiles("dev", "local");
+        this.results = results;
+        this.json = json;
     }
 
     public OffsetDateTime now() {
-        return OffsetDateTime.now(ZoneOffset.ofHours(9));
+        return OffsetDateTime.now(ZoneOffset.ofHours(9)).truncatedTo(java.time.temporal.ChronoUnit.MICROS);
     }
 
-    public Member login(String email, String password) {
-        Member m = accounts.find(email);
-        if (m == null || !m.matches(password)) throw new BusinessException(INVALID_CREDENTIALS);
-        return m;
+    public static long parseId(String value) {
+        try {
+            long id = Long.parseLong(value);
+            if (id > 0 && Long.toString(id).equals(value)) return id;
+        } catch (NumberFormatException ignored) {}
+        throw new BusinessException(NOT_FOUND);
     }
 
-    public synchronized String open(Member m) {
-        String token = Password.token();
-        sessions.put(token, new Session(m, now().plusHours(dev ? 24 : 1)));
-        return token;
-    }
-
-    public synchronized void logout(String token) {
-        sessions.remove(token);
-    }
-
-    public synchronized Member current(String token) {
-        Session s = sessions.get(token);
-        if (s == null || !now().isBefore(s.until())) {
-            sessions.remove(token);
-            throw new BusinessException(UNAUTHENTICATED);
-        }
-        if (!dev) sessions.put(token, new Session(s.member(), now().plusHours(1)));
-        return s.member();
+    public Member current(String principal) {
+        if (principal == null) throw new BusinessException(UNAUTHENTICATED);
+        Member member = accounts.lockById(Long.valueOf(principal));
+        if (member == null) throw new BusinessException(UNAUTHENTICATED);
+        return member;
     }
 
     @Scheduled(fixedDelay = 60000)
-    public synchronized void expire() {
-        sessions.values().removeIf(s -> !now().isBefore(s.until()));
-        results.values().removeIf(r -> !now().isBefore(r.until()));
+    public void expire() {
+        results.deleteByExpiresAtLessThanEqual(now());
     }
 
-    // 단일 서버에서 요청 범위 확인과 변경, 성공 응답 저장을 한 번에 수행한다.
-    @SuppressWarnings("unchecked")
-    public synchronized <T> T once(Member m, String op, UUID key, Object body, Supplier<T> work) {
+    public <T> T once(Member m, String op, UUID key, Object body, Class<T> type, Supplier<T> work) {
+        return execute(m, op, key, body, json.readerFor(type), work);
+    }
+
+    public Map<String, Object> onceMap(Member m, String op, UUID key, Object body,
+                                       Supplier<Map<String, Object>> work) {
+        var reader = json.readerFor(new TypeReference<Map<String, Object>>() {});
+        return execute(m, op, key, body, reader, work);
+    }
+
+    // current에서 잠근 회원 행을 기준으로 같은 계정의 동시 요청을 직렬화한다.
+    private <T> T execute(Member m, String op, UUID key, Object body, ObjectReader reader, Supplier<T> work) {
         if (m.ended()) throw new BusinessException(FORBIDDEN);
-        Scope scope = new Scope(m.id, m.company, op, key);
-        Result saved = results.get(scope);
-        if (saved != null && now().isBefore(saved.until())) {
-            if (!Objects.equals(saved.request(), body))
-                throw new BusinessException(IDEMPOTENCY_CONFLICT);
-            return (T) saved.response();
+        String company = m.company == null ? "global" : m.company.id();
+        String scope = company + "/" + m.id() + "/" + op + "/" + key;
+        String fingerprint = Invitation.digest(json.writeValueAsString(body));
+        RequestResult saved = results.findById(scope).orElse(null);
+        if (saved != null && saved.active(now())) {
+            if (!saved.fingerprint().equals(fingerprint)) throw new BusinessException(IDEMPOTENCY_CONFLICT);
+            return reader
+                    .without(tools.jackson.databind.cfg.DateTimeFeature.ADJUST_DATES_TO_CONTEXT_TIME_ZONE)
+                    .readValue(saved.response());
         }
         T value = work.get();
-        results.put(scope, new Result(body, value, now().plusDays(1)));
+        String caseId = value instanceof CaseResult result ? result.caseId() : null;
+        if (op.startsWith("direct/") || op.startsWith("declare/")) caseId = op.split("/")[1];
+        results.save(new RequestResult(scope, op, fingerprint, json.writeValueAsString(value),
+                caseId, now().plusDays(1)));
         return value;
     }
 
@@ -88,17 +89,11 @@ public class Sessions {
         String caseId();
     }
 
-    public synchronized void forgetInvite(String invitationId) {
-        results.keySet().removeIf(k -> k.operation().equals("resend/" + invitationId));
+    public void forgetInvite(String invitationId) {
+        results.deleteByOperation("resend/" + invitationId);
     }
 
-    public synchronized void forgetCase(String id) {
-        results.entrySet()
-                .removeIf(
-                        e ->
-                                e.getKey().operation().equals("direct/" + id)
-                                        || e.getKey().operation().equals("declare/" + id)
-                                        || e.getValue().response() instanceof CaseResult result
-                                                && id.equals(result.caseId()));
+    public void forgetCase(String id) {
+        results.deleteByCaseId(id);
     }
 }

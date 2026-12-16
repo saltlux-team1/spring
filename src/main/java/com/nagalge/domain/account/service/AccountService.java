@@ -1,0 +1,64 @@
+package com.nagalge.domain.account.service;
+
+import com.nagalge.domain.account.entity.Member;
+import com.nagalge.domain.account.repository.AccountRepository;
+import com.nagalge.global.exception.*;
+import org.springframework.beans.factory.annotation.Value;
+import org.springframework.boot.ApplicationArguments;
+import org.springframework.boot.ApplicationRunner;
+import org.springframework.security.core.userdetails.*;
+import org.springframework.security.crypto.password.PasswordEncoder;
+import org.springframework.stereotype.Service;
+import org.springframework.transaction.annotation.Transactional;
+
+import java.util.Locale;
+
+@Service
+@Transactional
+public class AccountService implements UserDetailsService, ApplicationRunner {
+    private final AccountRepository accounts;
+    private final PasswordEncoder encoder;
+    private final String adminEmail;
+    private final String adminPassword;
+
+    public AccountService(AccountRepository accounts, PasswordEncoder encoder,
+            @Value("${nagalge.admin.email:}") String email,
+            @Value("${nagalge.admin.password:}") String password) {
+        this.accounts = accounts;
+        this.encoder = encoder;
+        this.adminEmail = email;
+        this.adminPassword = password;
+    }
+
+    @Override
+    public void run(ApplicationArguments args) {
+        if (!adminEmail.isBlank() && !adminPassword.isBlank() && find(adminEmail) == null)
+            create(adminEmail, null, adminPassword).grant("super_admin");
+    }
+
+    public Member find(String email) {
+        return accounts.findByEmail(email.toLowerCase(Locale.ROOT));
+    }
+
+    public Member create(String email, Member.Company company, String password) {
+        if (password.getBytes(java.nio.charset.StandardCharsets.UTF_8).length > 72)
+            throw new BusinessException(ErrorCode.VALIDATION_FAILED);
+        try {
+            return accounts.save(new Member(email.toLowerCase(Locale.ROOT), company, encoder.encode(password)));
+        } catch (org.springframework.dao.DataIntegrityViolationException ex) {
+            // 다른 초대 링크로 같은 이메일이 먼저 가입된 경우
+            if (ex.getMostSpecificCause() instanceof java.sql.SQLException sql && "23505".equals(sql.getSQLState()))
+                throw new BusinessException(ErrorCode.ACCOUNT_EXISTS);
+            throw ex;
+        }
+    }
+
+    @Override
+    @Transactional(readOnly = true)
+    public UserDetails loadUserByUsername(String email) {
+        Member member = find(email);
+        if (member == null) throw new UsernameNotFoundException("INVALID_CREDENTIALS");
+        return User.withUsername(member.id()).password(member.passwordHash())
+                .authorities(member.menus().toArray(String[]::new)).build();
+    }
+}

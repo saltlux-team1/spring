@@ -6,24 +6,56 @@ import com.nagalge.global.exception.BusinessException;
 
 import java.util.*;
 
-public class Member {
-    public record Company(String id, String name) {}
+import jakarta.persistence.*;
 
-    public final String id, email;
-    public final Company company;
-    private final String hash;
-    private final Set<String> roles = new LinkedHashSet<>();
+@Entity
+@Table(name = "members")
+public class Member {
+    @Id @GeneratedValue(strategy = GenerationType.IDENTITY)
+    private Long id;
+    @Version private Long version;
+
+    protected Member() {}
+
+    public String id() {
+        return id.toString();
+    }
+
+    @Entity(name = "Company")
+    @Table(name = "companies")
+    public static class Company {
+        @Id @GeneratedValue(strategy = GenerationType.IDENTITY)
+        private Long id;
+        private String name;
+
+        protected Company() {}
+
+        public Company(String name) {
+            this.name = name;
+        }
+
+        public String id() { return id.toString(); }
+        public String name() { return name; }
+    }
+
+    public String email;
+    @ManyToOne public Company company;
+    private String hash;
+    @ElementCollection(fetch = FetchType.EAGER)
+    @CollectionTable(name = "member_roles", joinColumns = @JoinColumn(name = "member_id"))
+    @Column(name = "role")
+    @OrderColumn(name = "position")
+    private List<String> roles = new ArrayList<>();
     private boolean ended;
 
-    public Member(String id, String email, Company company, String hash) {
-        this.id = id;
+    public Member(String email, Company company, String hash) {
         this.email = email;
         this.company = company;
         this.hash = hash;
     }
 
-    public boolean matches(String password) {
-        return Password.verify(password, hash);
+    public String passwordHash() {
+        return hash;
     }
 
     public boolean has(String role) {
@@ -36,8 +68,16 @@ public class Member {
 
     public boolean grant(String role) {
         if (ended) throw new BusinessException(INVITATION_UNUSABLE);
-        return roles.add(role);
+        return !roles.contains(role) && roles.add(role);
     }
+
+    @Override
+    public boolean equals(Object other) {
+        return this == other || other instanceof Member m && id != null && id.equals(m.id);
+    }
+
+    @Override
+    public int hashCode() { return Member.class.hashCode(); }
 
     public boolean ended() {
         return ended;
