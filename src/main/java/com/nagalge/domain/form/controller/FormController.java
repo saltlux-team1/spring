@@ -11,6 +11,7 @@ import jakarta.validation.constraints.*;
 
 import org.springframework.http.*;
 import org.springframework.web.bind.annotation.*;
+import org.springframework.security.core.annotation.AuthenticationPrincipal;
 
 import java.time.*;
 import java.util.*;
@@ -27,7 +28,7 @@ public class FormController {
 
     @GetMapping
     @Operation(operationId = "getStandardForm", summary = "최신 표준 양식 조회")
-    public Response read(@CookieValue(value = "nagalge_session", required = false) String token) {
+    public Response read(@AuthenticationPrincipal String token) {
         return forms.read(token);
     }
 
@@ -35,7 +36,7 @@ public class FormController {
     @Operation(operationId = "createStandardForm", summary = "표준 양식 생성")
     @ResponseStatus(HttpStatus.CREATED)
     public Response create(
-            @CookieValue(value = "nagalge_session", required = false) String token,
+            @AuthenticationPrincipal String token,
             @RequestHeader("Idempotency-Key") UUID key,
             @RequestBody @Valid Input input) {
         return forms.save(token, key, input);
@@ -44,7 +45,7 @@ public class FormController {
     @PutMapping
     @Operation(operationId = "updateStandardForm", summary = "표준 양식 새 버전 저장")
     public Response edit(
-            @CookieValue(value = "nagalge_session", required = false) String token,
+            @AuthenticationPrincipal String token,
             @RequestBody @Valid Input input) {
         return forms.save(token, null, input);
     }

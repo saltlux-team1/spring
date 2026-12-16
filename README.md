@@ -12,7 +12,14 @@
 
 ## 실행 방법
 
-Java 21이 필요하다. DB는 아직 연결하지 않았다.
+Java 21과 Docker Compose가 필요하다. 프로젝트 루트에서 `.env.example`을 `.env`로 복사하고 아래 값을 채운다.
+
+- `DB_HOST`는 로컬에서 `127.0.0.1`, `DB_PORT`와 `TEST_DB_PORT`는 사용하지 않는 서로 다른 포트로 정한다.
+- `DB_NAME`, `DB_USERNAME`, `DB_PASSWORD`는 처음 볼륨을 만들 때 적용된다.
+- `NAGALGE_ADMIN_EMAIL`과 `NAGALGE_ADMIN_PASSWORD`는 처음 운영자 계정을 만들 때만 쓴다. 비밀번호는 BCrypt 기준 UTF-8 72바이트 이내로 정한다.
+- `CORS_ALLOWED_ORIGINS`에는 허용할 화면 주소를 적는다. 예를 들어 `http://localhost:5173`을 쓴다.
+
+`docker compose up -d --wait`로 PostgreSQL을 먼저 시작한다. 서버가 시작할 때 `schema.sql`로 없는 표를 만들고 JPA가 검증한다. 데이터와 로그인 세션은 PostgreSQL 볼륨에 남는다. 세션 쿠키는 Secure이므로 브라우저에서는 HTTPS 또는 localhost를 쓴다.
 
 Windows (PowerShell)
 
@@ -31,6 +38,8 @@ Mac, Git Bash
 API 문서(Swagger)는 http://localhost:8080/swagger-ui.html 에서 본다.
 
 ## 테스트
+
+`docker compose --profile test up -d --wait test-db`로 별도 PostgreSQL을 시작한다. 테스트는 `TEST_DB_PORT`의 `DB_NAME` 뒤에 `_test`가 붙은 데이터베이스를 사용한다. 테스트 컨테이너를 중지하면 테스트 데이터가 사라진다.
 
 Windows (PowerShell)
 

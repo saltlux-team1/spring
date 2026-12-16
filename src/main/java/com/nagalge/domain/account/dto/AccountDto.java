@@ -1,6 +1,6 @@
 package com.nagalge.domain.account.dto;
 
-import com.nagalge.domain.account.entity.Member.Company;
+import com.nagalge.domain.account.entity.Member;
 
 import jakarta.validation.constraints.*;
 
@@ -8,6 +8,12 @@ import java.time.OffsetDateTime;
 import java.util.List;
 
 public class AccountDto {
+    public record Company(String id, String name) {
+        public static Company from(Member.Company company) {
+            return company == null ? null : new Company(company.id(), company.name());
+        }
+    }
+
     public record Login(@Email @NotBlank @Size(max = 254) String email, @NotBlank String password) {
         @Override
         public String toString() {

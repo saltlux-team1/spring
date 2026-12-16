@@ -6,11 +6,14 @@ import jakarta.validation.Valid;
 import jakarta.validation.constraints.*;
 
 import java.time.OffsetDateTime;
+import com.nagalge.global.config.IdConverter;
+import jakarta.persistence.Convert;
 import java.util.*;
 
 public class HandoverDto {
+    @jakarta.persistence.Embeddable
     public record Question(
-            @Pattern(regexp = "[1-9][0-9]{0,18}") String sourceQuestionId,
+            @Convert(converter = IdConverter.class) @Pattern(regexp = "[1-9][0-9]{0,18}") String sourceQuestionId,
             @NotBlank String sectionName,
             @NotBlank String text,
             @NotNull Boolean required) {}
@@ -55,6 +58,7 @@ public class HandoverDto {
             OffsetDateTime declaredAt,
             OffsetDateTime proposedCloseAt) {}
 
+    @jakarta.persistence.Embeddable
     public record Failure(String jobId, String code) {}
 
     public record Detail(

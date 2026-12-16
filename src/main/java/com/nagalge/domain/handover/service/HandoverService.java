@@ -9,7 +9,8 @@ import com.nagalge.domain.audit.service.AuditService;
 import com.nagalge.domain.form.entity.Form;
 import com.nagalge.domain.form.service.FormService;
 import com.nagalge.domain.handover.dto.HandoverDto.*;
-import com.nagalge.domain.handover.entity.Handover;
+import com.nagalge.domain.handover.entity.*;
+import com.nagalge.domain.handover.repository.CleanupRepository;
 import com.nagalge.domain.handover.repository.HandoverRepository;
 import com.nagalge.domain.notification.service.NotificationService;
 import com.nagalge.global.exception.BusinessException;
@@ -17,11 +18,13 @@ import com.nagalge.global.exception.BusinessException;
 import org.slf4j.LoggerFactory;
 import org.springframework.scheduling.annotation.Scheduled;
 import org.springframework.stereotype.Service;
+import org.springframework.transaction.annotation.Transactional;
 
 import java.time.*;
 import java.util.*;
 
 @Service
+@Transactional
 public class HandoverService implements CaseAccess {
     private final Sessions sessions;
     private final HandoverRepository cases;
@@ -30,8 +33,7 @@ public class HandoverService implements CaseAccess {
     private final AuditService audit;
     private final FormService forms;
     private final List<CaseCleanup> cleaners;
-    private final Queue<CaseCleanup.Closed> pending =
-            new java.util.concurrent.ConcurrentLinkedQueue<>();
+    private final CleanupRepository pending;
 
     public HandoverService(
             Sessions sessions,
@@ -40,7 +42,8 @@ public class HandoverService implements CaseAccess {
             NotificationService notifications,
             AuditService audit,
             FormService forms,
-            List<CaseCleanup> cleaners) {
+            CleanupRepository pending, List<CaseCleanup> cleaners) {
+        this.pending = pending;
         this.sessions = sessions;
         this.cases = cases;
         this.invitations = invitations;
@@ -73,95 +76,89 @@ public class HandoverService implements CaseAccess {
     }
 
     public Created create(String token, UUID key, Create body) {
-        synchronized (sessions) {
-            Member owner = sessions.current(token);
-            owner.require("supervisor");
-            return sessions.once(
-                    owner,
-                    "createCase",
-                    key,
-                    body,
-                    () -> {
-                        validate(owner, body);
-                        Handover h = new Handover(cases.next(), owner, body, sessions.now());
-                        audit.record(
-                                owner,
-                                owner.company.id(),
-                                "access_granted",
-                                h.id,
-                                "handover_access",
-                                owner.id);
-                        var writer =
-                                invitations.invite(
-                                        owner,
-                                        owner.company,
-                                        body.writer().email(),
-                                        body.writer().role(),
-                                        h.id);
-                        var successor =
-                                invitations.invite(
-                                        owner,
-                                        owner.company,
-                                        body.successor().email(),
-                                        "successor",
-                                        h.id);
-                        cases.add(h);
-                        return new Created(h.summary("supervisor"), List.of(writer, successor));
-                    });
-        }
+        Member owner = sessions.current(token);
+        owner.require("supervisor");
+        return sessions.once(
+                owner,
+                "createCase",
+                key,
+                body,
+                Created.class, () -> {
+                    validate(owner, body);
+                    Handover h = cases.save(new Handover(owner, body, sessions.now()));
+                    audit.record(
+                            owner,
+                            owner.company.id(),
+                            "access_granted",
+                            h.id(),
+                            "handover_access",
+                            owner.id());
+                    var writer =
+                            invitations.invite(
+                                    owner,
+                                    owner.company,
+                                    body.writer().email(),
+                                    body.writer().role(),
+                                    h.id());
+                    var successor =
+                            invitations.invite(
+                                    owner,
+                                    owner.company,
+                                    body.successor().email(),
+                                    "successor",
+                                    h.id());
+                    return new Created(h.summary("supervisor"), List.of(writer, successor));
+                });
     }
 
     public boolean canJoin(String id, String role, Member.Company company) {
-        synchronized (sessions) {
-            var h = cases.find(id);
-            return h != null
-                    && h.active(sessions.now())
-                    && h.owner.company.equals(company)
-                    && (role.equals("successor")
-                            || !h.direct && role.equals(h.snapshot.writer().role()));
-        }
+        var h = cases.find(id);
+        return h != null
+                && h.active(sessions.now())
+                && h.owner.company.id().equals(company.id())
+                && (role.equals("successor")
+                        || !h.direct && role.equals(h.snapshot().writer().role()));
     }
 
     public void join(String id, String role, Member m) {
-        synchronized (sessions) {
-            if (!canJoin(id, role, m.company)) throw new BusinessException(INVITATION_UNUSABLE);
-            Handover h = cases.find(id);
-            if (h.access.containsKey(m) || h.access.containsValue(role))
-                throw new BusinessException(INVITATION_USED);
-            String email =
-                    role.equals("successor")
-                            ? h.snapshot.successor().email()
-                            : h.snapshot.writer().email();
-            if (!m.email.equalsIgnoreCase(email))
-                throw new BusinessException(INVITATION_EMAIL_MISMATCH);
-            audit.record(m, m.company.id(), "access_granted", id, "handover_access", m.id);
-            h.access.put(m, role);
-            if (h.due != null && role.equals("successor")) remind(h, m);
-        }
+        if (!canJoin(id, role, m.company)) throw new BusinessException(INVITATION_UNUSABLE);
+        Handover h = cases.find(id);
+        if (h.access.containsKey(m) || h.access.containsValue(role))
+            throw new BusinessException(INVITATION_USED);
+        String email =
+                role.equals("successor")
+                        ? h.snapshot().successor().email()
+                        : h.snapshot().writer().email();
+        if (!m.email.equalsIgnoreCase(email))
+            throw new BusinessException(INVITATION_EMAIL_MISMATCH);
+        audit.record(m, m.company.id(), "access_granted", id, "handover_access", m.id());
+        h.access.put(m, role);
+        if (h.due != null && role.equals("successor")) remind(h, m);
+    }
+
+    private List<Handover> companyCases(Member member) {
+        return member.company == null || member.ended() ? List.of()
+                : cases.findByOwnerCompanyIdOrderById(Long.valueOf(member.company.id()));
     }
 
     public List<CaseRole> roles(Member m) {
-        synchronized (sessions) {
-            return cases.all().stream()
-                    .filter(h -> h.active(sessions.now()) && h.role(m) != null)
-                    .map(h -> new CaseRole(h.id, h.role(m), h.status))
-                    .toList();
-        }
+        return companyCases(m).stream()
+                .filter(h -> h.active(sessions.now()) && h.role(m) != null)
+                .map(h -> new CaseRole(h.id(), h.role(m), h.status))
+                .toList();
     }
 
     public List<Summary> list(String token) {
-        synchronized (sessions) {
-            Member m = sessions.current(token);
-            var result = new ArrayList<Summary>();
-            for (Handover h : cases.all()) {
-                if (!h.active(sessions.now())) continue;
-                String role = h.role(m);
-                if (role == null && m.has("company_admin") && m.company.equals(h.owner.company))
-                    role = "company_admin";
-                if (role != null) result.add(h.summary(role));
-            }
-            return result;
+        Member m = sessions.current(token);
+        var result = new ArrayList<Summary>();
+        for (Handover h : companyCases(m)) {
+            if (!h.active(sessions.now())) continue;
+            String role = h.role(m);
+            if (role == null && m.has("company_admin") && m.company.id().equals(h.owner.company.id()))
+                role = "company_admin";
+            if (role != null) result.add(h.summary(role));
         }
+        return result;
     }
 
     private Handover visible(String id, Member m) {
@@ -173,123 +170,115 @@ public class HandoverService implements CaseAccess {
 
     private Handover owned(String id, Member m) {
         var h = visible(id, m);
-        if (h.owner != m) throw new BusinessException(FORBIDDEN);
+        if (!h.owner.equals(m)) throw new BusinessException(FORBIDDEN);
         return h;
     }
 
     public Detail detail(String token, String id) {
-        synchronized (sessions) {
-            Member m = sessions.current(token);
-            Handover h = visible(id, m);
-            boolean owner = m == h.owner, successor = h.role(m).equals("successor");
-            List<Participant> participants =
-                    owner
-                            ? invitations.list(m, id).stream()
-                                    .map(
-                                            i ->
-                                                    new Participant(
-                                                            i.role(),
-                                                            i.email(),
-                                                            i.id(),
-                                                            i.status(),
-                                                            h.direct
-                                                                    && !i.role()
-                                                                            .equals("successor")))
-                                    .toList()
-                            : List.of();
-            return new Detail(
-                    h.summary(h.role(m)),
-                    successor ? null : h.direct,
-                    successor ? null : h.materialStatus,
-                    participants,
-                    successor ? List.of() : h.failures,
-                    owner ? h.declaration(sessions.now()) : null);
-        }
+        Member m = sessions.current(token);
+        Handover h = visible(id, m);
+        boolean owner = m.equals(h.owner), successor = h.role(m).equals("successor");
+        List<Participant> participants =
+                owner
+                        ? invitations.list(m, id).stream()
+                                .map(
+                                        i ->
+                                                new Participant(
+                                                        i.role(),
+                                                        i.email(),
+                                                        i.id(),
+                                                        i.status(),
+                                                        h.direct
+                                                                && !i.role()
+                                                                        .equals("successor")))
+                                .toList()
+                        : List.of();
+        return new Detail(
+                h.summary(h.role(m)),
+                successor ? null : h.direct,
+                successor ? null : h.materialStatus,
+                participants,
+                successor ? List.of() : List.copyOf(h.failures),
+                owner ? h.declaration(sessions.now()) : null);
     }
 
     private void end(Handover h, Member actor, Member target) {
         audit.record(
-                actor, h.owner.company.id(), "access_ended", h.id, "handover_access", target.id);
+                actor, h.owner.company.id(), "access_ended", h.id(), "handover_access", target.id());
         if ("predecessor".equals(h.access.remove(target))) target.endAccess();
     }
 
     public Map<String, Object> change(String token, String id, UUID key, boolean direct) {
-        synchronized (sessions) {
-            Member m = sessions.current(token);
-            var h = owned(id, m);
-            return sessions.once(
-                    m,
-                    (direct ? "direct/" : "declare/") + id,
-                    key,
-                    null,
-                    () -> {
-                        if (direct ? h.direct : h.declared != null)
-                            return Map.of(
-                                    "handover", h.summary("supervisor"), "notice", "already_done");
-                        if (direct) {
-                            if (h.status.equals("approval_pending"))
-                                throw new BusinessException(APPROVAL_PENDING);
-                            if (!h.status.equals("drafting"))
-                                throw new BusinessException(HANDOVER_NOT_DRAFTING);
-                            audit.record(m, m.company.id(), "direct_write", id, "handover", id);
-                            for (Member target : List.copyOf(h.access.keySet()))
-                                if (h.access.get(target).equals(h.snapshot.writer().role()))
-                                    end(h, m, target);
-                            h.direct = true;
-                            invitations.revokeWriter(id);
-                        } else {
-                            var now = sessions.now();
-                            if (h.approved == null) throw new BusinessException(NOT_APPROVED);
-                            if (!h.declaration(now).canDeclare())
-                                throw new BusinessException(CLOSE_WINDOW_PASSED);
-                            h.declared = now;
-                            h.due = now.plusDays(7);
-                            schedule(h);
-                        }
-                        return Map.of("handover", h.summary("supervisor"));
-                    });
-        }
+        Member m = sessions.current(token);
+        var h = owned(id, m);
+        return sessions.onceMap(
+                m,
+                (direct ? "direct/" : "declare/") + id,
+                key,
+                null,
+                () -> {
+                    if (direct ? h.direct : h.declared != null)
+                        return Map.of(
+                                "handover", h.summary("supervisor"), "notice", "already_done");
+                    if (direct) {
+                        if (h.status.equals("approval_pending"))
+                            throw new BusinessException(APPROVAL_PENDING);
+                        if (!h.status.equals("drafting"))
+                            throw new BusinessException(HANDOVER_NOT_DRAFTING);
+                        audit.record(m, m.company.id(), "direct_write", id, "handover", id);
+                        for (Member target : List.copyOf(h.access.keySet()))
+                            if (h.access.get(target).equals(h.snapshot().writer().role()))
+                                end(h, m, target);
+                        h.direct = true;
+                        invitations.revokeWriter(id);
+                    } else {
+                        var now = sessions.now();
+                        if (h.approved == null) throw new BusinessException(NOT_APPROVED);
+                        if (!h.declaration(now).canDeclare())
+                            throw new BusinessException(CLOSE_WINDOW_PASSED);
+                        h.declared = now;
+                        h.due = now.plusDays(7);
+                        schedule(h);
+                    }
+                    return Map.of("handover", h.summary("supervisor"));
+                });
     }
 
     // 승인 서비스에서 같은 건의 상태 변경과 함께 호출한다.
     public void review(Member owner, String id, String status) {
-        synchronized (sessions) {
-            Handover h = owned(id, owner);
-            if (h.status.equals("drafting") && status.equals("approval_pending")) {
-                h.status = status;
-                if (!h.direct)
-                    notifyCase(
-                            h, "approval_request", UUID.randomUUID().toString(), "승인 요청이 도착했습니다.");
-            } else if (h.status.equals("approval_pending") && status.equals("drafting"))
-                h.status = status;
-            else if (h.status.equals("approval_pending") && status.equals("approved")) {
-                audit.record(owner, owner.company.id(), "approved", id, "handover", id);
-                if (h.direct)
-                    audit.record(owner, owner.company.id(), "self_approved", id, "handover", id);
-                h.status = status;
-                h.approved = sessions.now();
-                h.due = h.approved.plusMonths(1);
-                schedule(h);
-                notifyCase(h, "published", id, "인수인계서가 공개됐습니다. 패키지는 준비되면 따로 알려 드려요.");
-            } else throw new BusinessException(ALREADY_CHANGED);
-        }
+        Handover h = owned(id, owner);
+        if (h.status.equals("drafting") && status.equals("approval_pending")) {
+            h.status = status;
+            if (!h.direct)
+                notifyCase(
+                        h, "approval_request", UUID.randomUUID().toString(), "승인 요청이 도착했습니다.");
+        } else if (h.status.equals("approval_pending") && status.equals("drafting"))
+            h.status = status;
+        else if (h.status.equals("approval_pending") && status.equals("approved")) {
+            audit.record(owner, owner.company.id(), "approved", id, "handover", id);
+            if (h.direct)
+                audit.record(owner, owner.company.id(), "self_approved", id, "handover", id);
+            h.status = status;
+            h.approved = sessions.now();
+            h.due = h.approved.plusMonths(1);
+            schedule(h);
+            notifyCase(h, "published", id, "인수인계서가 공개됐습니다. 패키지는 준비되면 따로 알려 드려요.");
+        } else throw new BusinessException(ALREADY_CHANGED);
     }
 
     // 문서·문의·패키지 서비스는 수신자 대신 사건 번호와 종류를 넘긴다.
     public void notifyCase(String company, String id, String kind, String event, String content) {
-        synchronized (sessions) {
-            Handover h = cases.find(id);
-            if (h == null || !h.active(sessions.now()) || !h.owner.company.id().equals(company))
-                throw new BusinessException(NOT_FOUND);
-            notifyCase(h, kind, event, content);
-        }
+        Handover h = cases.find(id);
+        if (h == null || !h.active(sessions.now()) || !h.owner.company.id().equals(company))
+            throw new BusinessException(NOT_FOUND);
+        notifyCase(h, kind, event, content);
     }
 
     private void notifyCase(Handover h, String kind, String event, String content) {
         String role =
                 switch (kind) {
                     case "approval_request", "inquiry", "package_failed" -> "supervisor";
-                    case "rejection" -> h.snapshot.writer().role();
+                    case "rejection" -> h.snapshot().writer().role();
                     case "published", "package_ready", "knowledge_updated" -> "successor";
                     default -> throw new BusinessException(VALIDATION_FAILED);
                 };
@@ -299,9 +288,9 @@ public class HandoverService implements CaseAccess {
                 (member, assigned) -> {
                     if (assigned.equals(role) && !member.ended())
                         notifications.enqueue(
-                                h.id + "/" + event,
+                                h.id() + "/" + event,
                                 kind,
-                                h.id,
+                                h.id(),
                                 member,
                                 member.email,
                                 content,
@@ -311,10 +300,10 @@ public class HandoverService implements CaseAccess {
     }
 
     private void schedule(Handover h) {
-        notifications.cancel(h.id, true);
+        notifications.cancel(h.id(), true);
         h.access.forEach(
                 (member, role) -> {
-                    if (member == h.owner || role.equals("successor")) remind(h, member);
+                    if (member.equals(h.owner) || role.equals("successor")) remind(h, member);
                 });
     }
 
@@ -323,9 +312,9 @@ public class HandoverService implements CaseAccess {
             var at = h.due.minusDays(days);
             if (at.isBefore(sessions.now().minusSeconds(1))) continue;
             notifications.enqueue(
-                    h.id + "/" + at.toLocalDate(),
+                    h.id() + "/" + at.toLocalDate(),
                     "deletion_notice",
-                    h.id,
+                    h.id(),
                     m,
                     m.email,
                     h.due + " 종료 전에 패키지를 받으세요",
@@ -335,54 +324,49 @@ public class HandoverService implements CaseAccess {
     }
 
     public void delete(String token, String id, UUID key) {
-        synchronized (sessions) {
-            Member m = sessions.current(token);
-            sessions.once(
-                    m,
-                    "delete/" + id,
-                    key,
-                    null,
-                    () -> {
-                        Handover h = owned(id, m);
-                        if (h.approved != null) throw new BusinessException(ALREADY_APPROVED);
-                        close(h, m, "before_approval");
-                        return true;
-                    });
-        }
+        Member m = sessions.current(token);
+        Sessions.parseId(id);
+        if (m.ended()) throw new BusinessException(FORBIDDEN);
+        if (audit.wasDeleted(m, id, key)) return;
+        Handover h = owned(id, m);
+        if (h.approved != null) throw new BusinessException(ALREADY_APPROVED);
+        close(h, m, "before_approval", key);
     }
 
-    private void close(Handover h, Member actor, String reason) {
+    private void close(Handover h, Member actor, String reason, UUID requestKey) {
         var now = sessions.now();
-        audit.record(actor, h.owner.company.id(), "deleted", h.id, "handover", h.id);
+        audit.record(actor, h.owner.company.id(), "deleted", h.id(), "handover", h.id(), requestKey);
         for (Member target : List.copyOf(h.access.keySet())) end(h, actor, target);
-        notifications.cancel(h.id, false);
+        notifications.cancel(h.id(), false);
         if (h.approved == null)
             for (String email :
-                    List.of(h.snapshot.writer().email(), h.snapshot.successor().email()))
+                    List.of(h.snapshot().writer().email(), h.snapshot().successor().email()))
                 notifications.enqueue(
-                        h.id, "closed", null, null, email, "인수인계 건이 종료됐습니다.", now, now);
-        invitations.remove(h.id);
-        sessions.forgetCase(h.id);
-        pending.add(
+                        h.id(), "closed", null, null, email, "인수인계 건이 종료됐습니다.", now, now);
+        invitations.remove(h.id());
+        sessions.forgetCase(h.id());
+        pending.save(new CleanupTask(
                 new CaseCleanup.Closed(
-                        h.owner.company.id(), h.id, reason, h.opened, h.approved, now));
-        cases.remove(h.id);
+                        h.owner.company.id(), h.id(), reason, h.opened, h.approved, now)));
+        cases.delete(h);
     }
 
     @Scheduled(fixedDelay = 30000)
     public void expire() {
-        synchronized (sessions) {
-            for (Handover h : cases.all())
-                if (!h.active(sessions.now()))
-                    close(h, null, h.declared == null ? "deadline" : "declared");
-        }
-        for (int count = pending.size(); count > 0; count--) {
-            var event = pending.remove();
+        for (Handover h : cases.findByDueLessThanEqual(sessions.now()))
+            if (!h.active(sessions.now()))
+                close(h, null, h.declared == null ? "deadline" : "declared", null);
+    }
+
+    @Scheduled(fixedDelay = 30000)
+    public void cleanClosed() {
+        if (cleaners.isEmpty()) return;
+        for (var task : pending.claim()) {
             try {
-                for (var cleaner : cleaners) cleaner.clean(event);
+                for (var cleaner : cleaners) cleaner.clean(task.event);
+                pending.delete(task);
             } catch (RuntimeException e) {
-                pending.add(event);
-                LoggerFactory.getLogger(getClass()).warn("건 삭제 재시도 id={}", event.handoverId());
+                LoggerFactory.getLogger(getClass()).warn("건 삭제 재시도 id={}", task.event.handoverId());
             }
         }
     }

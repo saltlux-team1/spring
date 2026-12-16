@@ -6,7 +6,11 @@ import static org.springframework.test.web.servlet.request.MockMvcRequestBuilder
 import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.*;
 
 import com.nagalge.domain.account.entity.Member;
-import com.nagalge.domain.account.repository.AccountRepository;
+import com.nagalge.domain.account.repository.*;
+import com.nagalge.domain.account.service.AccountService;
+import com.nagalge.domain.audit.repository.AuditRepository;
+import org.springframework.transaction.support.TransactionTemplate;
+import org.springframework.jdbc.core.JdbcTemplate;
 import com.nagalge.domain.account.service.Sessions;
 import com.nagalge.domain.audit.service.AuditService;
 import com.nagalge.domain.handover.repository.HandoverRepository;
@@ -36,7 +40,12 @@ class ContextIntegrationTest {
     @Autowired MockMvc mvc;
     @Autowired ObjectMapper json;
     @Autowired Sessions sessions;
-    @Autowired AccountRepository accounts;
+    @Autowired AccountService accounts;
+    @Autowired AccountRepository members;
+    @Autowired CompanyRepository companies;
+    @Autowired AuditRepository store;
+    @Autowired TransactionTemplate transactions;
+    @Autowired JdbcTemplate jdbc;
     @Autowired NotificationService notifications;
     @Autowired NotificationRepository outbox;
     @Autowired HandoverRepository repository;
@@ -50,15 +59,16 @@ class ContextIntegrationTest {
     private String body;
 
     @BeforeEach
-    void setup() {
+    void setup() throws Exception {
         suffix = UUID.randomUUID().toString();
         owner =
                 accounts.create(
                         "owner" + suffix + "@example.org",
-                        new Member.Company(accounts.next(), "회사"),
+                        companies.save(new Member.Company("회사")),
                         "test");
         owner.grant("company_admin");
         owner.grant("supervisor");
+        owner = members.save(owner);
         cookie = login(owner);
         body =
                 """
@@ -69,8 +79,11 @@ class ContextIntegrationTest {
                         .formatted(suffix, suffix);
     }
 
-    private Cookie login(Member m) {
-        return new Cookie("nagalge_session", sessions.open(m));
+    private Cookie login(Member m) throws Exception {
+        String password = m.has("super_admin") ? "local-test" : "test";
+        return request(post(base + "/auth/login"), null,
+                json.writeValueAsString(Map.of("email", m.email, "password", password)), null)
+                .andExpect(status().isOk()).andReturn().getResponse().getCookie("nagalge_session");
     }
 
     private ResultActions request(
@@ -181,7 +194,7 @@ class ContextIntegrationTest {
         request(put(path), cookie, edit, null).andExpect(status().isOk());
         request(put(path), cookie, edit, null).andExpect(status().isConflict());
         mvc.perform(get(path).cookie(cookie)).andExpect(jsonPath("$.form.versionNo").value(2));
-        assertEquals("절차", repository.find(id).snapshot.questions().getFirst().text());
+        assertEquals("절차", transactions.execute(status -> repository.find(id).snapshot().questions().getFirst().text()));
     }
 
     @Test
@@ -190,7 +203,8 @@ class ContextIntegrationTest {
         String path = base + "/handovers";
         var first = request(post(path), cookie, body, key).andExpect(status().isCreated());
         String id = field(first, "/handover/id");
-        request(post(path), cookie, body, key).andExpect(jsonPath("$.handover.id").value(id));
+        var replay = request(post(path), cookie, body, key).andExpect(jsonPath("$.handover.id").value(id));
+        assertEquals(field(first, "/handover/openedAt"), field(replay, "/handover/openedAt"));
         request(post(path), cookie, body.replace("절차", "다름"), key).andExpect(status().isConflict());
         Cookie writer = signup(link("a" + suffix + "@example.org"));
         path += "/" + id;
@@ -209,6 +223,10 @@ class ContextIntegrationTest {
             request(delete(path), cookie, null, deletion).andExpect(status().isNoContent());
         mvc.perform(get(path).cookie(cookie)).andExpect(status().isNotFound());
         assertNull(repository.find(id));
+        assertEquals(1, jdbc.queryForObject(
+                "select count(*) from audit_logs where request_key = ? and action = 'deleted'",
+                Integer.class, deletion));
+        request(delete(path), cookie, null, UUID.randomUUID()).andExpect(status().isNotFound());
     }
 
     @Test
@@ -253,12 +271,13 @@ class ContextIntegrationTest {
         mvc.perform(put(read).cookie(login(accounts.find("root@example.org"))))
                 .andExpect(status().isNotFound());
         mvc.perform(put(read).cookie(cookie)).andExpect(status().isNoContent());
-        var n = outbox.all().stream().filter(x -> x.id.equals(notice)).findFirst().orElseThrow();
+        var n = outbox.findAll().stream().filter(x -> x.id().equals(notice)).findFirst().orElseThrow();
         var at = n.readAt;
         assertNotNull(at);
         mvc.perform(put(read).cookie(cookie)).andExpect(status().isNoContent());
-        assertEquals(at, n.readAt);
+        assertEquals(at, outbox.findById(Long.valueOf(notice)).orElseThrow().readAt);
         h.due = sessions.now().minusSeconds(1);
+        repository.save(h);
         cases.expire();
         assertNull(repository.find(id));
         mvc.perform(get(base + "/notifications").cookie(cookie))
@@ -302,7 +321,7 @@ class ContextIntegrationTest {
                                                 "/handover/id")));
             String id = tasks.getFirst().get();
             for (var task : tasks) assertEquals(id, task.get());
-            assertEquals(1, cases.list(cookie.getValue()).size());
+            assertEquals(1, cases.list(owner.id()).size());
             request(delete(base + "/handovers/" + id), cookie, null, UUID.randomUUID())
                     .andExpect(status().isNoContent());
             String next =
@@ -319,14 +338,16 @@ class ContextIntegrationTest {
         String id = create();
         Member another = accounts.create("c" + suffix + "@example.org", owner.company, "test");
         another.grant("supervisor");
+        members.save(another);
         mvc.perform(get(base + "/handovers/" + id).cookie(login(another)))
                 .andExpect(status().isNotFound());
         Member outside =
                 accounts.create(
                         "d" + suffix + "@example.org",
-                        new Member.Company(accounts.next(), "외부"),
+                        companies.save(new Member.Company("외부")),
                         "test");
         outside.grant("company_admin");
+        members.save(outside);
         mvc.perform(get(base + "/handovers/" + id).cookie(login(outside)))
                 .andExpect(status().isNotFound());
         request(
@@ -335,7 +356,7 @@ class ContextIntegrationTest {
                         body.replace("a" + suffix, "d" + suffix),
                         UUID.randomUUID())
                 .andExpect(jsonPath("$.businessCode").value("MEMBER_OF_OTHER_COMPANY"));
-        assertEquals(1, cases.list(cookie.getValue()).size());
+        assertEquals(1, cases.list(owner.id()).size());
     }
 
     @Test
@@ -344,7 +365,7 @@ class ContextIntegrationTest {
         cases.notifyCase(owner.company.id(), id, "inquiry", "event", "문의");
         cases.notifyCase(owner.company.id(), id, "inquiry", "event", "문의");
         var notification =
-                outbox.all().stream()
+                outbox.findAll().stream()
                         .filter(n -> id.equals(n.caseId) && n.kind.equals("inquiry"))
                         .findFirst()
                         .orElseThrow();
@@ -352,24 +373,30 @@ class ContextIntegrationTest {
                 .when(mail)
                 .send(argThat(m -> m.kind().equals("inquiry")));
         notifications.deliver();
+        long noticeId = Long.parseLong(notification.id());
+        notification = outbox.findById(noticeId).orElseThrow();
         assertEquals(1, notification.attempts);
-        assertNotNull(notification.mail);
-        assertEquals(1, notifications.list(cookie.getValue()).size());
-        assertFalse(notifications.list(cookie.getValue()).getFirst().isRead());
-        notification.nextAttempt = sessions.now();
+        assertNotNull(notification.mail());
+        assertEquals(1, notifications.list(owner.id()).size());
+        assertFalse(notifications.list(owner.id()).getFirst().isRead());
+        notification.nextAttempt = sessions.now().minusSeconds(1);
+        outbox.save(notification);
         notifications.deliver();
+        notification = outbox.findById(noticeId).orElseThrow();
         assertEquals(2, notification.attempts);
-        notification.nextAttempt = sessions.now();
+        notification.nextAttempt = sessions.now().minusSeconds(1);
+        outbox.save(notification);
         notifications.deliver();
+        notification = outbox.findById(noticeId).orElseThrow();
         assertEquals(3, notification.attempts);
-        assertNull(notification.mail);
+        assertNull(notification.mail());
     }
 
     @Test
     void auditRetentionAndPaging() {
-        var root = sessions.open(accounts.find("root@example.org"));
+        var root = accounts.find("root@example.org").id();
         for (int i = 0; i < 3; i++)
-            audit.record(owner, owner.company.id(), "edited", null, "member", owner.id);
+            audit.record(owner, owner.company.id(), "edited", null, "member", owner.id());
         var first = audit.read(root, owner.company.id(), null, null, "edited", Long.MAX_VALUE, 2);
         assertEquals(2, first.items().size());
         var second =
@@ -384,11 +411,63 @@ class ContextIntegrationTest {
         assertEquals(1, second.items().size());
         assertNull(second.nextCursor());
         assertFalse(first.items().contains(second.items().getFirst()));
-        var store = new com.nagalge.domain.audit.repository.AuditRepository();
-        store.append(first.items().getFirst());
-        store.expire(first.items().getFirst().occurredAt().plusYears(1).minusSeconds(1));
-        assertEquals(1, store.before(Long.MAX_VALUE).size());
-        store.expire(first.items().getFirst().occurredAt().plusYears(1));
-        assertTrue(store.before(Long.MAX_VALUE).isEmpty());
+        transactions.executeWithoutResult(status -> {
+            var log = first.items().getFirst();
+            long id = Long.parseLong(log.id());
+            store.expire(log.occurredAt().plusYears(1).minusSeconds(1));
+            assertTrue(store.existsById(id));
+            store.expire(log.occurredAt().plusYears(1));
+            assertFalse(store.existsById(id));
+            status.setRollbackOnly();
+        });
+    }
+
+    @Test
+    void expiredJdbcSessionIsRejected() throws Exception {
+        mvc.perform(get(base + "/me").cookie(cookie)).andExpect(status().isOk());
+        long past = System.currentTimeMillis() - 7200000L;
+        assertEquals(1, jdbc.update("""
+                update spring_session set last_access_time = ?, expiry_time = ?
+                where principal_name = ? and max_inactive_interval = 3600
+                """, past, past + 3600000L, owner.id()));
+        mvc.perform(get(base + "/me").cookie(cookie))
+                .andExpect(status().isUnauthorized())
+                .andExpect(jsonPath("$.businessCode").value("UNAUTHENTICATED"));
+    }
+
+    @Test
+    void securityErrorsAndBcrypt() throws Exception {
+        assertTrue(owner.passwordHash().startsWith("$2"));
+        mvc.perform(get(base + "/me"))
+                .andExpect(status().isUnauthorized())
+                .andExpect(jsonPath("$.businessCode").value("UNAUTHENTICATED"))
+                .andExpect(jsonPath("$.traceId").isNotEmpty());
+        mvc.perform(get(base + "/admin/audit-logs").cookie(cookie))
+                .andExpect(status().isForbidden())
+                .andExpect(jsonPath("$.businessCode").value("FORBIDDEN"))
+                .andExpect(jsonPath("$.traceId").isNotEmpty());
+        request(post(base + "/auth/login"), null,
+                json.writeValueAsString(Map.of("email", owner.email, "password", "wrong")), null)
+                .andExpect(status().isUnauthorized())
+                .andExpect(jsonPath("$.businessCode").value("INVALID_CREDENTIALS"));
+    }
+
+    @Test
+    void failedSecondInvitationRollsBackCaseAuditAndFirstMail() throws Exception {
+        long auditCount = store.count();
+        long mailCount = outbox.count();
+        long requestCount = jdbc.queryForObject("select count(*) from request_results", Long.class);
+        jdbc.execute("alter table invitations add constraint test_failure check (email <> 'b" + suffix + "@example.org')");
+        try {
+            var input = json.readValue(body, com.nagalge.domain.handover.dto.HandoverDto.Create.class);
+            assertThrows(org.springframework.dao.DataIntegrityViolationException.class,
+                    () -> cases.create(owner.id(), UUID.randomUUID(), input));
+            assertTrue(cases.list(owner.id()).isEmpty());
+            assertEquals(auditCount, store.count());
+            assertEquals(mailCount, outbox.count());
+            assertEquals(requestCount, jdbc.queryForObject("select count(*) from request_results", Long.class));
+        } finally {
+            jdbc.execute("alter table invitations drop constraint test_failure");
+        }
     }
 }
