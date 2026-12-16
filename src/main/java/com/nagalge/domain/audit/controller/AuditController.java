@@ -9,6 +9,7 @@ import jakarta.validation.constraints.*;
 
 import org.springframework.http.*;
 import org.springframework.web.bind.annotation.*;
+import org.springframework.security.core.annotation.AuthenticationPrincipal;
 
 import java.time.*;
 import java.util.*;
@@ -25,7 +26,7 @@ public class AuditController {
     @Operation(operationId = "listAuditLogs", summary = "감사 기록 조회")
     @GetMapping("/api/v1/admin/audit-logs")
     public AuditService.Page logs(
-            @CookieValue(value = "nagalge_session", required = false) String token,
+            @AuthenticationPrincipal String token,
             @RequestParam(required = false) @Positive Long companyId,
             @RequestParam(required = false) OffsetDateTime from,
             @RequestParam(required = false) OffsetDateTime to,

@@ -6,31 +6,34 @@ import com.nagalge.domain.account.dto.AccountDto.*;
 import com.nagalge.domain.account.entity.Member;
 import com.nagalge.domain.account.service.*;
 import com.nagalge.domain.form.dto.FormDto.*;
-import com.nagalge.domain.form.entity.Form;
+import com.nagalge.domain.form.entity.*;
+import com.nagalge.domain.account.repository.CompanyRepository;
 import com.nagalge.domain.form.repository.FormRepository;
 import com.nagalge.global.exception.BusinessException;
 
 import org.springframework.stereotype.Service;
+import org.springframework.transaction.annotation.Transactional;
 
 import java.time.*;
 import java.util.*;
 
 @Service
+@Transactional
 public class FormService {
     private final Sessions sessions;
     private final FormRepository forms;
+    private final CompanyRepository companies;
 
-    public FormService(Sessions sessions, FormRepository forms) {
+    public FormService(Sessions sessions, FormRepository forms, CompanyRepository companies) {
+        this.companies = companies;
         this.sessions = sessions;
         this.forms = forms;
     }
 
     public Response read(String token) {
-        synchronized (sessions) {
-            Member m = sessions.current(token);
-            if (!m.has("company_admin")) m.require("supervisor");
-            return new Response(forms.get(m.company.id(), null));
-        }
+        Member m = sessions.current(token);
+        if (!m.has("company_admin")) m.require("supervisor");
+        return new Response(forms.get(m.company.id(), null));
     }
 
     public Form source(Member supervisor, Integer version) {
@@ -41,17 +44,16 @@ public class FormService {
     }
 
     public Response save(String token, UUID key, Input input) {
-        synchronized (sessions) {
-            Member m = sessions.current(token);
-            m.require("company_admin");
-            if (key != null)
-                return sessions.once(
-                        m, "form", key, input, () -> write(m.company.id(), input, true));
-            return write(m.company.id(), input, false);
-        }
+        Member m = sessions.current(token);
+        m.require("company_admin");
+        if (key != null)
+            return sessions.once(
+                    m, "form", key, input, Response.class, () -> write(m.company.id(), input, true));
+        return write(m.company.id(), input, false);
     }
 
     private Response write(String company, Input input, boolean create) {
+        companies.lockById(Long.valueOf(company));
         Form latest = forms.get(company, null);
         if (create && latest != null) throw new BusinessException(FORM_EXISTS);
         if (create != (input.baseVersionNo() == null))
@@ -66,13 +68,13 @@ public class FormService {
             for (var q : s.questions())
                 questions.add(
                         new Form.Question(
-                                forms.next(), questions.size() + 1, q.text(), q.required()));
+                                Long.toString(forms.next()), questions.size() + 1, q.text(), q.required()));
             sections.add(new Form.Section(sections.size() + 1, s.name(), List.copyOf(questions)));
         }
         var form =
                 new Form(
                         create ? 1 : latest.versionNo() + 1, sessions.now(), List.copyOf(sections));
-        forms.add(company, form);
+        forms.save(new FormVersion(company, form));
         return new Response(form);
     }
 }
