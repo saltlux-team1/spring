@@ -19,7 +19,9 @@ Java 21과 Docker Compose가 필요하다. 프로젝트 루트에서 `.env.examp
 - `NAGALGE_ADMIN_EMAIL`과 `NAGALGE_ADMIN_PASSWORD`는 처음 운영자 계정을 만들 때만 쓴다. 비밀번호는 BCrypt 기준 UTF-8 72바이트 이내로 정한다.
 - `CORS_ALLOWED_ORIGINS`에는 허용할 화면 주소를 적는다. 예를 들어 `http://localhost:5173`을 쓴다.
 
-`docker compose up -d --wait`로 PostgreSQL을 먼저 시작한다. 서버가 시작할 때 `schema.sql`로 없는 표를 만들고 JPA가 검증한다. 데이터와 로그인 세션은 PostgreSQL 볼륨에 남는다. 세션 쿠키는 Secure이므로 브라우저에서는 HTTPS 또는 localhost를 쓴다.
+`docker compose up -d --wait`로 PostgreSQL을 먼저 시작한다. PostgreSQL은 빈 볼륨에서 처음 시작할 때 저장소 루트의 `sql/schema.sql`로 표를 만든다. 서버를 시작하면 JPA가 표를 검증한다. 데이터와 로그인 세션은 PostgreSQL 볼륨에 남는다. 세션 쿠키는 Secure이므로 브라우저에서는 HTTPS 또는 localhost를 쓴다.
+
+기존 볼륨에서는 초기화 SQL이 다시 실행되지 않는다. 기존 데이터를 보존하려면 먼저 백업하고 필요한 변경만 직접 적용한다. **로컬 DB와 세션을 모두 삭제해도 되는 경우에만** 처음 전환할 때 `docker compose down -v` 후 `docker compose up -d --wait`로 새 볼륨을 만든다.
 
 Windows (PowerShell)
 
@@ -39,7 +41,7 @@ API 문서(Swagger)는 http://localhost:8080/swagger-ui.html 에서 본다.
 
 ## 테스트
 
-`docker compose --profile test up -d --wait test-db`로 별도 PostgreSQL을 시작한다. 테스트는 `TEST_DB_PORT`의 `DB_NAME` 뒤에 `_test`가 붙은 데이터베이스를 사용한다. 테스트 컨테이너를 중지하면 테스트 데이터가 사라진다.
+`docker compose --profile test up -d --wait test-db`로 별도 PostgreSQL을 시작한다. 테스트 DB도 같은 `sql/schema.sql`로 초기화한다. 테스트는 `TEST_DB_PORT`의 `DB_NAME` 뒤에 `_test`가 붙은 데이터베이스를 사용한다. 테스트 컨테이너를 중지하면 테스트 데이터가 사라진다.
 
 Windows (PowerShell)
 

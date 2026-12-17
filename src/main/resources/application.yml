@@ -15,9 +15,6 @@ spring:
     hibernate:
       ddl-auto: validate   # 테이블을 자동으로 만들지 않고, 엔티티와 맞는지 확인만 한다
 
-  sql:
-    init:
-      mode: always
   session:
     timeout: 1h
     jdbc:
