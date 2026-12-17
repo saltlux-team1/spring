@@ -1,0 +1,18 @@
+package com.nagalge.domain.account.service;
+
+import com.nagalge.domain.account.dto.AccountDto.CaseRole;
+import com.nagalge.domain.account.entity.Member;
+
+import java.util.List;
+
+public interface CaseAccess {
+    List<CaseRole> roles(Member member);
+
+    boolean canJoin(String id, String role, Member.Company company);
+
+    void join(String id, String role, Member member);
+
+    default boolean canSee(Member member, String id) {
+        return roles(member).stream().anyMatch(r -> r.handoverId().equals(id));
+    }
+}

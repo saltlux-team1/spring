@@ -103,6 +103,16 @@ public class GlobalExceptionHandler {
         return respond(ErrorCode.NOT_FOUND);
     }
 
+    @ExceptionHandler(org.springframework.security.access.AccessDeniedException.class)
+    public ResponseEntity<ErrorResponse> handleDenied() {
+        return respond(ErrorCode.FORBIDDEN);
+    }
+
+    @ExceptionHandler(org.springframework.dao.OptimisticLockingFailureException.class)
+    public ResponseEntity<ErrorResponse> handleConflict() {
+        return respond(ErrorCode.ALREADY_CHANGED);
+    }
+
     /** 위에서 처리하지 못한 나머지. 자세한 내용은 로그에만 남기고 응답에는 넣지 않는다 */
     @ExceptionHandler(Exception.class)
     public ResponseEntity<ErrorResponse> handleUnexpected(Exception e) {
