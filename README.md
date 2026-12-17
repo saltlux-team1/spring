@@ -12,7 +12,12 @@
 
 ## 실행 방법
 
-Java 21이 필요하다. DB는 아직 연결하지 않았다.
+Java 21과 Docker Compose가 필요하다. 프로젝트 루트에서 `.env.example`을 `.env`로 복사하고 아래 값을 채운다.
+
+- `DB_HOST`는 로컬에서 `127.0.0.1`, `DB_PORT`와 `TEST_DB_PORT`는 사용하지 않는 서로 다른 포트로 정한다.
+- `DB_NAME`, `DB_USERNAME`, `DB_PASSWORD`는 처음 볼륨을 만들 때 적용된다.
+
+`docker compose up -d --wait`로 PostgreSQL을 먼저 시작한다.
 
 Windows (PowerShell)
 

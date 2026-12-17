@@ -26,10 +26,8 @@ dependencies {
     // 입력값 검증 (@Valid)
     implementation 'org.springframework.boot:spring-boot-starter-validation'
 
-    // JPA, PostgreSQL: DB가 정해지면 아래 두 줄과 application.yml 의 DB 설정을 같이 주석 해제한다
-    // (DB 없이 풀면 서버가 켜지지 않는다)
-    // implementation 'org.springframework.boot:spring-boot-starter-data-jpa'
-    // runtimeOnly 'org.postgresql:postgresql'
+    implementation 'org.springframework.boot:spring-boot-starter-data-jpa'
+    runtimeOnly 'org.postgresql:postgresql'
 
     // Swagger (API 문서 화면)
     implementation 'org.springdoc:springdoc-openapi-starter-webmvc-ui:3.1.0'
