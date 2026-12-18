@@ -18,6 +18,12 @@ spring:
     hibernate:
       ddl-auto: validate   # 테이블을 자동으로 만들지 않고, 엔티티와 맞는지 확인만 한다
 
+  # 골든셋 파일(400문항 JSON) 올리기 한도 (API-051)
+  servlet:
+    multipart:
+      max-file-size: 5MB
+      max-request-size: 6MB
+
   session:
     timeout: 1h
     jdbc:
