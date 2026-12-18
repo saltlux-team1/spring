@@ -1,6 +1,9 @@
 spring:
   application:
     name: nagalge-backend
+  threads:
+    virtual:
+      enabled: true
 
   # 프로젝트 맨 위 폴더의 .env 를 읽는다. DB 접속 정보는 .env 에 적는다
   config:
