@@ -1,6 +1,7 @@
 package com.nagalge.domain.notification.service;
 
 import com.nagalge.domain.account.entity.Member;
+import com.nagalge.domain.account.repository.InvitationRepository;
 import com.nagalge.domain.account.service.*;
 import com.nagalge.domain.notification.entity.Notification;
 import com.nagalge.domain.notification.entity.Notification.*;
@@ -23,12 +24,18 @@ public class NotificationService {
     private final NotificationRepository notices;
     private final ObjectProvider<CaseAccess> access;
     private final ObjectProvider<MailSender> sender;
+    private final InvitationRepository invitations;
+    private final InviteTokens tokens;
 
     public NotificationService(
             Sessions sessions,
             NotificationRepository notices,
             ObjectProvider<CaseAccess> access,
-            ObjectProvider<MailSender> sender) {
+            ObjectProvider<MailSender> sender,
+            InvitationRepository invitations,
+            InviteTokens tokens) {
+        this.invitations = invitations;
+        this.tokens = tokens;
         this.sessions = sessions;
         this.notices = notices;
         this.access = access;
@@ -36,17 +43,19 @@ public class NotificationService {
     }
 
     public void enqueue(
+            String companyId,
             String event,
             String kind,
             String caseId,
+            String invitationId,
             Member member,
             String email,
-            String content,
             OffsetDateTime when,
             OffsetDateTime due) {
+        email = email.toLowerCase(Locale.ROOT);
         String key = event + ":" + kind + ":" + email;
-        notices.enqueue(key, member == null ? null : member.id(), caseId, kind, when, due,
-                "rejection".equals(kind) ? content : null, email, content, UUID.randomUUID().toString());
+        notices.enqueue(companyId, key, member == null ? null : member.id(), email, kind, caseId,
+                invitationId, when, due);
     }
 
     public void cancel(String id, boolean remindersOnly) {
@@ -54,7 +63,7 @@ public class NotificationService {
     }
 
     public void revokeInvite(String invitation) {
-        notices.deleteByKeyStartingWith("invite/" + invitation + "/");
+        notices.deleteByInvitationId(invitation);
     }
 
     private boolean visible(Notification n, Member m) {
@@ -78,21 +87,39 @@ public class NotificationService {
         if (n.readAt == null) n.readAt = sessions.now();
     }
 
+    // 초대 메일은 저장하지 않은 링크 토큰을 초대 번호와 보낸 시각으로 다시 만든다
+    private Mail mail(Notification n) {
+        Mail mail = n.mail();
+        if (!n.kind.equals("invitation")) return mail;
+        var invitation =
+                n.invitationId == null ? null : invitations.findById(Long.valueOf(n.invitationId)).orElse(null);
+        if (invitation == null) return null;
+        return mail.withContent(invitation.company.name() + "\n/invitations/" + tokens.token(invitation));
+    }
+
     @Scheduled(fixedDelayString = "${nagalge.delivery.interval:5000}", initialDelayString = "${nagalge.delivery.interval:5000}")
     public void deliver() {
         notices.deleteByKindAndSendAtLessThanEqual("invitation", sessions.now().minusHours(24));
         MailSender gateway = sender.getIfAvailable();
         if (gateway == null) return;
         for (var n : notices.claim(sessions.now())) {
+            Mail mail = mail(n);
+            if (mail == null) {
+                // 초대가 지워져 링크를 만들 수 없음
+                notices.delete(n);
+                continue;
+            }
             n.attempts++;
             n.nextAttempt = sessions.now().plusMinutes(n.attempts == 1 ? 5 : 30);
+            boolean sent = true;
             try {
-                gateway.send(n.mail());
+                gateway.send(mail);
             } catch (RuntimeException ex) {
                 if (n.attempts < 3) continue;
+                sent = false;
                 LoggerFactory.getLogger(getClass()).warn("메일 발송 최종 실패 id={}", n.id());
             }
-            n.finish();
+            n.finish(sent);
             if (n.kind.equals("closed")) notices.delete(n);
         }
     }
