@@ -1,6 +1,6 @@
 services:
   db:
-    image: postgres:17.11-bookworm
+    image: pgvector/pgvector:pg17
     environment: &credentials
       POSTGRES_DB: ${DB_NAME:?}
       POSTGRES_USER: ${DB_USERNAME:?}
@@ -17,7 +17,7 @@ services:
       retries: 30
   test-db:
     profiles: [test]
-    image: postgres:17.11-bookworm
+    image: pgvector/pgvector:pg17
     environment:
       <<: *credentials
       POSTGRES_DB: ${DB_NAME:?}_test
