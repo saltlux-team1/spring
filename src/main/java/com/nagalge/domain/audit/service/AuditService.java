@@ -42,8 +42,8 @@ public class AuditService {
 
     public boolean wasDeleted(Member actor, String id, UUID key) {
         return actor.company != null
-                && logs.existsByCompanyIdAndActorMemberIdAndHandoverIdAndRequestKeyAndActionAndOccurredAtAfter(
-                        actor.company.id(), actor.id(), id, key, "deleted", sessions.now().minusYears(1));
+                && logs.wasRecorded(
+                        actor.company.id(), Long.valueOf(actor.id()), id, key, "deleted", sessions.now().minusYears(1));
     }
 
     public void record(Member actor, String company, String action, String handover, String type,
@@ -55,12 +55,13 @@ public class AuditService {
                     new AuditEntry(
                             sessions.now(),
                             company,
-                            actor == null ? null : actor.id(),
-                            actor == null ? null : actor.email,
+                            actor,
                             action,
                             handover,
                             type,
-                            target, key));
+                            target,
+                            // request_key는 비울 수 없다. 키 없는 기록은 기록마다 새 값을 쓴다
+                            key == null ? UUID.randomUUID() : key));
         } catch (RuntimeException e) {
             throw new BusinessException(AUDIT_WRITE_FAILED);
         }

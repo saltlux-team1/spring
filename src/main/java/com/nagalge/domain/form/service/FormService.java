@@ -36,9 +36,9 @@ public class FormService {
         return new Response(forms.get(m.company.id(), null));
     }
 
-    public Form source(Member supervisor, Integer version) {
+    public FormVersion source(Member supervisor, Integer version) {
         supervisor.require("supervisor");
-        Form form = forms.get(supervisor.company.id(), version);
+        FormVersion form = forms.find(supervisor.company.id(), version);
         if ((version == null) != (form == null)) throw new BusinessException(VALIDATION_FAILED);
         return form;
     }
@@ -48,11 +48,12 @@ public class FormService {
         m.require("company_admin");
         if (key != null)
             return sessions.once(
-                    m, "form", key, input, Response.class, () -> write(m.company.id(), input, true));
-        return write(m.company.id(), input, false);
+                    m, "form", key, input, Response.class, () -> write(m, input, true));
+        return write(m, input, false);
     }
 
-    private Response write(String company, Input input, boolean create) {
+    private Response write(Member m, Input input, boolean create) {
+        String company = m.company.id();
         companies.lockById(Long.valueOf(company));
         Form latest = forms.get(company, null);
         if (create && latest != null) throw new BusinessException(FORM_EXISTS);
@@ -61,20 +62,15 @@ public class FormService {
         if (!create && (latest == null || latest.versionNo() != input.baseVersionNo()))
             throw new BusinessException(STALE_VERSION);
         if (input.sections().isEmpty()) throw new BusinessException(FORM_EMPTY);
-        var sections = new ArrayList<Form.Section>();
+        var version =
+                new FormVersion(company, m.id(), create ? 1 : latest.versionNo() + 1, sessions.now());
+        int section = 0;
         for (var s : input.sections()) {
             if (s.questions().isEmpty()) throw new BusinessException(FORM_EMPTY);
-            var questions = new ArrayList<Form.Question>();
-            for (var q : s.questions())
-                questions.add(
-                        new Form.Question(
-                                Long.toString(forms.next()), questions.size() + 1, q.text(), q.required()));
-            sections.add(new Form.Section(sections.size() + 1, s.name(), List.copyOf(questions)));
+            section++;
+            int question = 0;
+            for (var q : s.questions()) version.add(section, s.name(), ++question, q.text(), q.required());
         }
-        var form =
-                new Form(
-                        create ? 1 : latest.versionNo() + 1, sessions.now(), List.copyOf(sections));
-        forms.save(new FormVersion(company, form));
-        return new Response(form);
+        return new Response(forms.save(version).view());
     }
 }

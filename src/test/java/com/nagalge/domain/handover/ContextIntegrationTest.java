@@ -362,8 +362,8 @@ class ContextIntegrationTest {
     @Test
     void recoveryDoesNotReplayReadOrDuplicateEvent() throws Exception {
         String id = create();
-        cases.notifyCase(owner.company.id(), id, "inquiry", "event", "문의");
-        cases.notifyCase(owner.company.id(), id, "inquiry", "event", "문의");
+        cases.notifyCase(owner.company.id(), id, "inquiry", "event");
+        cases.notifyCase(owner.company.id(), id, "inquiry", "event");
         var notification =
                 outbox.findAll().stream()
                         .filter(n -> id.equals(n.caseId) && n.kind.equals("inquiry"))
@@ -411,12 +411,16 @@ class ContextIntegrationTest {
         assertEquals(1, second.items().size());
         assertNull(second.nextCursor());
         assertFalse(first.items().contains(second.items().getFirst()));
+        // audit_logs_guard 트리거는 실제 시각으로 1년이 지난 기록만 지우게 하므로 2년 전 기록으로 확인한다
         transactions.executeWithoutResult(status -> {
-            var log = first.items().getFirst();
-            long id = Long.parseLong(log.id());
-            store.expire(log.occurredAt().plusYears(1).minusSeconds(1));
+            long id = jdbc.queryForObject("""
+                    insert into audit_logs (company_id, action, request_key, occurred_at)
+                    values (?, 'edited', ?, now() - interval '2 years') returning id
+                    """, Long.class, Long.valueOf(owner.company.id()), UUID.randomUUID());
+            var at = store.findById(id).orElseThrow().view().occurredAt();
+            store.expire(at.plusYears(1).minusSeconds(1));
             assertTrue(store.existsById(id));
-            store.expire(log.occurredAt().plusYears(1));
+            store.expire(at.plusYears(1));
             assertFalse(store.existsById(id));
             status.setRollbackOnly();
         });
@@ -456,7 +460,7 @@ class ContextIntegrationTest {
     void failedSecondInvitationRollsBackCaseAuditAndFirstMail() throws Exception {
         long auditCount = store.count();
         long mailCount = outbox.count();
-        long requestCount = jdbc.queryForObject("select count(*) from request_results", Long.class);
+        long requestCount = jdbc.queryForObject("select count(*) from request_replays", Long.class);
         jdbc.execute("alter table invitations add constraint test_failure check (email <> 'b" + suffix + "@example.org')");
         try {
             var input = json.readValue(body, com.nagalge.domain.handover.dto.HandoverDto.Create.class);
@@ -465,7 +469,7 @@ class ContextIntegrationTest {
             assertTrue(cases.list(owner.id()).isEmpty());
             assertEquals(auditCount, store.count());
             assertEquals(mailCount, outbox.count());
-            assertEquals(requestCount, jdbc.queryForObject("select count(*) from request_results", Long.class));
+            assertEquals(requestCount, jdbc.queryForObject("select count(*) from request_replays", Long.class));
         } finally {
             jdbc.execute("alter table invitations drop constraint test_failure");
         }

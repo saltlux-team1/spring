@@ -27,6 +27,7 @@ public class InvitationService {
     private final NotificationService notifications;
     private final AuditService audit;
     private final ObjectProvider<CaseAccess> access;
+    private final InviteTokens tokens;
 
     public InvitationService(
             Sessions sessions,
@@ -35,7 +36,9 @@ public class InvitationService {
             InvitationRepository invites,
             NotificationService notifications,
             AuditService audit,
-            ObjectProvider<CaseAccess> access) {
+            ObjectProvider<CaseAccess> access,
+            InviteTokens tokens) {
+        this.tokens = tokens;
         this.sessions = sessions;
         this.accounts = accounts;
         this.companies = companies;
@@ -82,14 +85,16 @@ public class InvitationService {
     }
 
     private Invite send(Invitation i) {
-        String token = i.renew(sessions.now());
+        i.renew(sessions.now());
+        i.seal(tokens.token(i));
         notifications.enqueue(
+                i.company.id(),
                 "invite/" + i.id() + "/" + i.sent,
                 "invitation",
                 i.caseId,
+                i.id(),
                 accounts.find(i.email),
                 i.email,
-                i.company.name() + "\n/invitations/" + token,
                 i.sent,
                 null);
         return i.view(sessions.now());
@@ -104,7 +109,8 @@ public class InvitationService {
                         role,
                         caseId,
                         company,
-                        sender);
+                        sender,
+                        sessions.now());
         invites.save(i);
         return send(i);
     }
@@ -118,7 +124,7 @@ public class InvitationService {
                 key,
                 req, Registration.class,
                 () -> {
-                    var company = companies.save(new Member.Company(req.name()));
+                    var company = companies.save(new Member.Company(req.name(), key));
                     return new Registration(
                             Company.from(company),
                             invite(admin, company, req.adminEmail(), "company_admin", null));
@@ -199,10 +205,12 @@ public class InvitationService {
                 throw new BusinessException(INVITATION_EMAIL_MISMATCH);
             checkEmail(m.email, i.company);
         }
-        if (i.caseId != null) access.getObject().join(i.caseId, i.role, m);
+        // 접근 권한 행은 수락한 초대(번호·건·역할·계정)를 가리키므로 초대를 먼저 기록한다
+        i.accept(m, sessions.now());
+        invites.saveAndFlush(i);
+        if (i.caseId != null) access.getObject().join(i.caseId, i.role, m, i.id());
         else if (i.role.equals("supervisor")) grant(m);
         else m.grant("company_admin");
-        i.state = "accepted";
         notifications.revokeInvite(i.id());
         return m;
     }

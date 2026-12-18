@@ -43,6 +43,9 @@ logging:
     correlation: "[%X{traceId:-}] "
 
 nagalge:
+  # 초대 링크 토큰을 만드는 키. 비우면 서버를 켤 때마다 임시 키를 쓴다
+  invite:
+    secret: ${NAGALGE_INVITE_SECRET:}
   admin:
     email: ${NAGALGE_ADMIN_EMAIL:}
     password: ${NAGALGE_ADMIN_PASSWORD:}

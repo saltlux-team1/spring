@@ -13,34 +13,36 @@ public class FormVersion {
     private Long id;
     @Convert(converter = IdConverter.class) private String companyId;
     private int versionNo;
+    @Convert(converter = IdConverter.class) private String createdBy;
     private OffsetDateTime createdAt;
 
-    @Embeddable
-    public record Item(@Convert(converter = IdConverter.class) String questionId, int sectionNo, String sectionName, int questionNo,
-                       String text, boolean required) {}
-
-    @ElementCollection
-    @CollectionTable(name = "form_questions", joinColumns = @JoinColumn(name = "form_version_id"))
-    @OrderColumn(name = "position")
-    private List<Item> items = new ArrayList<>();
+    @OneToMany(mappedBy = "formVersion", cascade = CascadeType.ALL)
+    @OrderBy("sectionOrder, questionOrder")
+    private List<FormQuestion> items = new ArrayList<>();
 
     protected FormVersion() {}
 
-    public FormVersion(String companyId, Form form) {
+    public FormVersion(String companyId, String createdBy, int versionNo, OffsetDateTime createdAt) {
         this.companyId = companyId;
-        versionNo = form.versionNo();
-        createdAt = form.createdAt();
-        for (var section : form.sections())
-            for (var q : section.questions())
-                items.add(new Item(q.id(), section.order(), section.name(), q.order(), q.text(), q.required()));
+        this.createdBy = createdBy;
+        this.versionNo = versionNo;
+        this.createdAt = createdAt;
+    }
+
+    public void add(int sectionOrder, String sectionName, int questionOrder, String text, boolean required) {
+        items.add(new FormQuestion(companyId, this, sectionOrder, sectionName, questionOrder, text, required));
+    }
+
+    public int versionNo() {
+        return versionNo;
     }
 
     public Form view() {
         var sections = new ArrayList<Form.Section>();
-        for (Item item : items) {
-            if (sections.size() < item.sectionNo())
-                sections.add(new Form.Section(item.sectionNo(), item.sectionName(), new ArrayList<>()));
-            sections.getLast().questions().add(new Form.Question(item.questionId(), item.questionNo(),
+        for (FormQuestion item : items) {
+            if (sections.size() < item.sectionOrder())
+                sections.add(new Form.Section(item.sectionOrder(), item.sectionName(), new ArrayList<>()));
+            sections.getLast().questions().add(new Form.Question(item.id(), item.questionOrder(),
                     item.text(), item.required()));
         }
         return new Form(versionNo, createdAt, sections);

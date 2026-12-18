@@ -1,5 +1,6 @@
 services:
   db:
+    container_name: nagalge-db
     image: pgvector/pgvector:pg17
     environment: &credentials
       POSTGRES_DB: ${DB_NAME:?}
@@ -16,6 +17,7 @@ services:
       timeout: 3s
       retries: 30
   test-db:
+    container_name: nagalge-test-db
     profiles: [test]
     image: pgvector/pgvector:pg17
     environment:

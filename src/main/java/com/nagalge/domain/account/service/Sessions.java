@@ -21,10 +21,10 @@ import java.util.function.Supplier;
 @Transactional
 public class Sessions {
     private final AccountRepository accounts;
-    private final RequestResultRepository results;
+    private final RequestReplayRepository results;
     private final ObjectMapper json;
 
-    public Sessions(AccountRepository accounts, RequestResultRepository results, ObjectMapper json) {
+    public Sessions(AccountRepository accounts, RequestReplayRepository results, ObjectMapper json) {
         this.accounts = accounts;
         this.results = results;
         this.json = json;
@@ -67,21 +67,26 @@ public class Sessions {
     // current에서 잠근 회원 행을 기준으로 같은 계정의 동시 요청을 직렬화한다.
     private <T> T execute(Member m, String op, UUID key, Object body, ObjectReader reader, Supplier<T> work) {
         if (m.ended()) throw new BusinessException(FORBIDDEN);
-        String company = m.company == null ? "global" : m.company.id();
-        String scope = company + "/" + m.id() + "/" + op + "/" + key;
+        String company = m.company == null ? null : m.company.id();
         String fingerprint = Invitation.digest(json.writeValueAsString(body));
-        RequestResult saved = results.findById(scope).orElse(null);
+        RequestReplay saved = results.findByMemberIdAndApiAndRequestKey(m.id(), op, key);
         if (saved != null && saved.active(now())) {
             if (!saved.fingerprint().equals(fingerprint)) throw new BusinessException(IDEMPOTENCY_CONFLICT);
             return reader
                     .without(tools.jackson.databind.cfg.DateTimeFeature.ADJUST_DATES_TO_CONTEXT_TIME_ZONE)
-                    .readValue(saved.response());
+                    .readValue(json.readTree(saved.response()).get("body").toString());
+        }
+        if (saved != null) {
+            results.delete(saved);
+            results.flush();
         }
         T value = work.get();
         String caseId = value instanceof CaseResult result ? result.caseId() : null;
         if (op.startsWith("direct/") || op.startsWith("declare/")) caseId = op.split("/")[1];
-        results.save(new RequestResult(scope, op, fingerprint, json.writeValueAsString(value),
-                caseId, now().plusDays(1)));
+        var ref = json.createObjectNode();
+        ref.put("handoverId", caseId);
+        ref.set("body", json.valueToTree(value));
+        results.save(new RequestReplay(company, m.id(), op, key, fingerprint, json.writeValueAsString(ref), now()));
         return value;
     }
 
@@ -90,10 +95,10 @@ public class Sessions {
     }
 
     public void forgetInvite(String invitationId) {
-        results.deleteByOperation("resend/" + invitationId);
+        results.deleteByApi("resend/" + invitationId);
     }
 
     public void forgetCase(String id) {
-        results.deleteByCaseId(id);
+        results.deleteByHandoverId(id);
     }
 }

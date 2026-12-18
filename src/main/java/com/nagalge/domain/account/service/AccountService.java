@@ -33,7 +33,7 @@ public class AccountService implements UserDetailsService, ApplicationRunner {
     @Override
     public void run(ApplicationArguments args) {
         if (!adminEmail.isBlank() && !adminPassword.isBlank() && find(adminEmail) == null)
-            create(adminEmail, null, adminPassword).grant("super_admin");
+            create(adminEmail, null, adminPassword);
     }
 
     public Member find(String email) {

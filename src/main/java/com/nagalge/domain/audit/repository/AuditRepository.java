@@ -18,9 +18,13 @@ public interface AuditRepository extends JpaRepository<AuditEntry, Long> {
     List<AuditEntry> before(long cursor, String company, String action, OffsetDateTime start,
                             OffsetDateTime end, Pageable page);
 
-    boolean existsByCompanyIdAndActorMemberIdAndHandoverIdAndRequestKeyAndActionAndOccurredAtAfter(
-            String companyId, String actorId, String handoverId, java.util.UUID key, String action,
-            OffsetDateTime cutoff);
+    @Query("""
+            select count(a) > 0 from AuditEntry a
+            where a.companyId = :companyId and a.actor.id = :actorId and a.handoverId = :handoverId
+              and a.requestKey = :key and a.action = :action and a.occurredAt > :cutoff
+            """)
+    boolean wasRecorded(String companyId, Long actorId, String handoverId, java.util.UUID key, String action,
+                        OffsetDateTime cutoff);
 
     @Modifying
     @Query(value = "delete from audit_logs where occurred_at + interval '1 year' <= :now", nativeQuery = true)

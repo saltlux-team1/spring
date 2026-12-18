@@ -1,6 +1,8 @@
 package com.nagalge.domain.handover.entity;
 
+import com.nagalge.domain.account.entity.Invitation;
 import com.nagalge.domain.account.entity.Member;
+import com.nagalge.domain.form.entity.FormVersion;
 import com.nagalge.domain.handover.dto.HandoverDto.*;
 
 import java.time.OffsetDateTime;
@@ -13,7 +15,6 @@ import jakarta.persistence.*;
 public class Handover {
     @Id @GeneratedValue(strategy = GenerationType.IDENTITY)
     private Long id;
-    @Version private Long version;
 
     protected Handover() {}
 
@@ -21,53 +22,101 @@ public class Handover {
         return id.toString();
     }
 
-    @ManyToOne public Member owner;
-    public OffsetDateTime opened;
-    private Integer standardFormVersionNo;
-    private String writerEmail, writerRole, successorEmail;
+    @ManyToOne(optional = false) public Member.Company company;
+    @ManyToOne private FormVersion formVersion;
+    private UUID requestKey;
+    @Column(name = "opened_at") public OffsetDateTime opened;
 
-    @ElementCollection
-    @CollectionTable(name = "handover_questions", joinColumns = @JoinColumn(name = "handover_id"))
-    @OrderColumn(name = "position")
-    private List<Question> questions = new ArrayList<>();
+    @OneToMany(mappedBy = "handover", cascade = CascadeType.ALL, orphanRemoval = true)
+    @OrderBy("sectionOrder, questionOrder")
+    private List<HandoverQuestion> questions = new ArrayList<>();
 
-    @ElementCollection
-    @CollectionTable(name = "handover_access", joinColumns = @JoinColumn(name = "handover_id"))
-    @MapKeyJoinColumn(name = "member_id")
-    @Column(name = "role")
-    public Map<Member, String> access = new LinkedHashMap<>();
+    @OneToMany(mappedBy = "handover", cascade = CascadeType.ALL, orphanRemoval = true)
+    @OrderBy("id")
+    public List<HandoverAccess> access = new ArrayList<>();
+
+    // 작성자·후임자 이메일과 작성자 역할은 이 건의 초대에 있다 (읽기 전용)
+    @OneToMany
+    @JoinColumn(name = "handover_id", insertable = false, updatable = false)
+    @OrderBy("id")
+    private List<Invitation> invitations = new ArrayList<>();
+
     public String status = "drafting", materialStatus = "collecting";
+    @Column(name = "direct_write_at") private OffsetDateTime directWriteAt;
+    @Column(name = "first_approved_at") public OffsetDateTime approved;
+    @Column(name = "close_due_at") public OffsetDateTime due;
+    @Column(name = "close_declared_at") public OffsetDateTime declared;
 
-    @ElementCollection
-    @CollectionTable(name = "handover_failures", joinColumns = @JoinColumn(name = "handover_id"))
-    public List<Failure> failures = new ArrayList<>();
-    public boolean direct;
-    public OffsetDateTime approved, due, declared;
-
-    public Handover(Member owner, Create body, OffsetDateTime now) {
-        this.owner = owner;
+    public Handover(Member owner, FormVersion formVersion, UUID requestKey, Create body, OffsetDateTime now) {
+        this.company = owner.company;
+        this.formVersion = formVersion;
+        this.requestKey = requestKey;
         opened = now;
-        standardFormVersionNo = body.standardFormVersionNo();
-        writerEmail = body.writer().email();
-        writerRole = body.writer().role();
-        successorEmail = body.successor().email();
-        questions.addAll(body.questions());
-        access.put(owner, "supervisor");
+        // 섹션 순서는 섹션 이름이 처음 나온 순서, 문항 순서는 섹션 안에서 매긴다
+        var sections = new LinkedHashMap<String, Integer>();
+        var counts = new HashMap<String, Integer>();
+        for (Question q : body.questions()) {
+            int section = sections.computeIfAbsent(q.sectionName(), name -> sections.size() + 1);
+            int order = counts.merge(q.sectionName(), 1, Integer::sum);
+            questions.add(new HandoverQuestion(this, section, order, q));
+        }
+        access.add(new HandoverAccess(this, owner, "supervisor", null));
+    }
+
+    public Member owner() {
+        return access.stream()
+                .filter(a -> a.role.equals("supervisor"))
+                .map(a -> a.member)
+                .findFirst()
+                .orElseThrow();
+    }
+
+    private Invitation invitation(boolean successor) {
+        return invitations.stream()
+                .filter(i -> i.role.equals("successor") == successor)
+                .findFirst()
+                .orElse(null);
     }
 
     public Create snapshot() {
-        return new Create(standardFormVersionNo, List.copyOf(questions),
-                new Writer(writerEmail, writerRole), new Successor(successorEmail));
+        Invitation writer = invitation(false), successor = invitation(true);
+        return new Create(
+                formVersion == null ? null : formVersion.versionNo(),
+                questions.stream().map(HandoverQuestion::view).toList(),
+                writer == null ? null : new Writer(writer.email, writer.role),
+                successor == null ? null : new Successor(successor.email));
+    }
+
+    // 초대를 지우기 전에 읽기 전용 목록에서도 뺀다
+    public void forgetInvitations() {
+        invitations.clear();
+    }
+
+    public boolean direct() {
+        return directWriteAt != null;
+    }
+
+    public void writeDirectly(OffsetDateTime now) {
+        directWriteAt = now;
     }
 
     public boolean active(OffsetDateTime now) {
         return due == null || now.isBefore(due);
     }
 
+    // 끝나지 않은 접근 권한
+    public List<HandoverAccess> current() {
+        return access.stream().filter(HandoverAccess::active).toList();
+    }
+
     public String role(Member m) {
-        if (m.ended() || m.company == null || !owner.company.id().equals(m.company.id())) return null;
-        if (m.equals(owner) && !m.has("supervisor")) return null;
-        return access.get(m);
+        if (m.ended() || m.company == null || !company.id().equals(m.company.id())) return null;
+        if (m.equals(owner()) && !m.has("supervisor")) return null;
+        return current().stream()
+                .filter(a -> a.member.equals(m))
+                .map(a -> a.role)
+                .findFirst()
+                .orElse(null);
     }
 
     public Summary summary(String role) {
