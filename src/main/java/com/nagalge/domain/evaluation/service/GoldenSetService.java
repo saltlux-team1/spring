@@ -12,6 +12,7 @@ import com.nagalge.global.response.FieldErrorDetail;
 import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Transactional;
 import org.springframework.web.multipart.MultipartFile;
+import tools.jackson.databind.ObjectMapper;
 
 import java.io.IOException;
 import java.io.UncheckedIOException;
@@ -26,11 +27,31 @@ public class GoldenSetService {
     private final Sessions sessions;
     private final GoldenSetParser parser;
     private final GoldenQuestionRepository questions;
+    private final ObjectMapper json;
 
-    public GoldenSetService(Sessions sessions, GoldenSetParser parser, GoldenQuestionRepository questions) {
+    public GoldenSetService(Sessions sessions, GoldenSetParser parser, GoldenQuestionRepository questions,
+                            ObjectMapper json) {
         this.sessions = sessions;
         this.parser = parser;
         this.questions = questions;
+        this.json = json;
+    }
+
+    /**
+     * API-052 골든셋 보기. 문항 수는 용도로 좁혀도 용도별 전체 수를 준다.
+     * 정답 구간·기대 답·사실은 여기(관리 화면)와 평가 채점에서만 쓴다
+     */
+    public ListResponse list(String token, String purpose) {
+        sessions.current(token).require("super_admin");
+        if (purpose != null && !purpose.equals("dev") && !purpose.equals("test")) {
+            throw new BusinessException(VALIDATION_FAILED,
+                    List.of(new FieldErrorDetail("purpose", "invalid_format")), null);
+        }
+        List<GoldenQuestion> found = purpose == null
+                ? questions.findAllByOrderByIdAsc()
+                : questions.findByPurposeOrderByIdAsc(purpose);
+        return new ListResponse(questions.countByPurpose("dev"), questions.countByPurpose("test"),
+                found.stream().map(q -> Item.of(q, json)).toList());
     }
 
     /** API-051 골든셋 올리기. 검증을 모두 통과해야 기존 세트를 통째로 바꾼다 */

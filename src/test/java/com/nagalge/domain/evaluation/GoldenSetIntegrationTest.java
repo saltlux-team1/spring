@@ -136,4 +136,65 @@ class GoldenSetIntegrationTest {
                 .andExpect(status().is(422))
                 .andExpect(jsonPath("$.errors[0].field").value("file"));
     }
+
+    private ResultActions list(Cookie session, String purpose) throws Exception {
+        var req = get("/api/v1/admin/golden-questions");
+        if (session != null) req.cookie(session);
+        if (purpose != null) req.param("purpose", purpose);
+        return mvc.perform(req);
+    }
+
+    @Test
+    @DisplayName("API-052 전체를 보면 용도별 수와 400문항을 올린 순서대로 준다")
+    void listAll() throws Exception {
+        upload(root, UUID.randomUUID(), set("목록")).andExpect(status().isCreated());
+
+        list(root, null)
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$.devCount").value(100))
+                .andExpect(jsonPath("$.testCount").value(300))
+                .andExpect(jsonPath("$.items.length()").value(400))
+                .andExpect(jsonPath("$.items[0].purpose").value("dev"))
+                .andExpect(jsonPath("$.items[0].question").value("질문 0 목록"))
+                .andExpect(jsonPath("$.items[0].expectedAnswer").value("답 0"))
+                .andExpect(jsonPath("$.items[0].requiredFacts[0]").value("사실 0"))
+                .andExpect(jsonPath("$.items[0].optionalFacts.length()").value(0))
+                .andExpect(jsonPath("$.items[0].evidence_spans[0].doc_id").value("4101"))
+                .andExpect(jsonPath("$.items[0].evidence_spans[0].end_char").value(155))
+                .andExpect(jsonPath("$.items[0].updatedAt").value(org.hamcrest.Matchers.endsWith("+09:00")))
+                .andExpect(jsonPath("$.items[399].question").value("질문 399 목록"));
+    }
+
+    @Test
+    @DisplayName("API-052 용도로 좁히면 그 용도 문항만 주고 수는 전체 용도별로 준다. 필수 사실이 없으면 null")
+    void listByPurpose() throws Exception {
+        upload(root, UUID.randomUUID(), set("좁히기")).andExpect(status().isCreated());
+        jdbc.update("update golden_questions set required_facts = null where question = '질문 0 좁히기'");
+
+        list(root, "dev")
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$.devCount").value(100))
+                .andExpect(jsonPath("$.testCount").value(300))
+                .andExpect(jsonPath("$.items.length()").value(100))
+                .andExpect(jsonPath("$.items[*].purpose").value(org.hamcrest.Matchers.everyItem(
+                        org.hamcrest.Matchers.is("dev"))))
+                .andExpect(jsonPath("$.items[0].requiredFacts").value(org.hamcrest.Matchers.nullValue()));
+        list(root, "test").andExpect(jsonPath("$.items.length()").value(300));
+    }
+
+    @Test
+    @DisplayName("API-052 로그인 안 하면 401, 슈퍼어드민이 아니면 403, 용도가 틀리면 422")
+    void listGuards() throws Exception {
+        list(null, null).andExpect(status().isUnauthorized());
+
+        String email = "admin" + UUID.randomUUID() + "@example.org";
+        Member admin = accounts.create(email, companies.save(new Member.Company("회사")), "test");
+        admin.grant("company_admin");
+        members.save(admin);
+        list(login(email, "test"), null).andExpect(status().isForbidden());
+
+        list(root, "prod").andExpect(status().is(422))
+                .andExpect(jsonPath("$.businessCode").value("VALIDATION_FAILED"))
+                .andExpect(jsonPath("$.errors[0].field").value("purpose"));
+    }
 }

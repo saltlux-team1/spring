@@ -1,5 +1,6 @@
 package com.nagalge.domain.evaluation.controller;
 
+import com.nagalge.domain.evaluation.dto.GoldenSetDto.ListResponse;
 import com.nagalge.domain.evaluation.dto.GoldenSetDto.UploadResponse;
 import com.nagalge.domain.evaluation.service.GoldenSetService;
 
@@ -31,5 +32,13 @@ public class GoldenSetController {
             @RequestHeader("Idempotency-Key") UUID key,
             @RequestPart("file") MultipartFile file) {
         return goldenSets.upload(token, key, file);
+    }
+
+    @GetMapping("/golden-questions")
+    @Operation(operationId = "listGoldenQuestions", summary = "골든셋 보기")
+    public ListResponse list(
+            @AuthenticationPrincipal String token,
+            @Parameter(description = "용도로 좁히기 (dev / test)") @RequestParam(required = false) String purpose) {
+        return goldenSets.list(token, purpose);
     }
 }
