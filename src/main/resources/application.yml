@@ -49,3 +49,5 @@ nagalge:
   admin:
     email: ${NAGALGE_ADMIN_EMAIL:}
     password: ${NAGALGE_ADMIN_PASSWORD:}
+  internal:
+    ai-service-token: ${AI_SERVICE_TOKEN:}
