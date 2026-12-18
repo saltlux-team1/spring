@@ -7,12 +7,13 @@ public interface FormRepository extends JpaRepository<FormVersion, Long> {
     FormVersion findFirstByCompanyIdOrderByVersionNoDesc(String company);
     FormVersion findByCompanyIdAndVersionNo(String company, int version);
 
-    @Query(value = "select nextval('form_question_id')", nativeQuery = true)
-    long next();
+    default FormVersion find(String company, Integer version) {
+        return version == null ? findFirstByCompanyIdOrderByVersionNoDesc(company)
+                : findByCompanyIdAndVersionNo(company, version);
+    }
 
     default Form get(String company, Integer version) {
-        FormVersion row = version == null ? findFirstByCompanyIdOrderByVersionNoDesc(company)
-                : findByCompanyIdAndVersionNo(company, version);
+        FormVersion row = find(company, version);
         return row == null ? null : row.view();
     }
 }

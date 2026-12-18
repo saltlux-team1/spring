@@ -4,6 +4,7 @@ import static com.nagalge.global.exception.ErrorCode.*;
 
 import com.nagalge.global.exception.BusinessException;
 
+import java.time.OffsetDateTime;
 import java.util.*;
 
 import jakarta.persistence.*;
@@ -13,7 +14,6 @@ import jakarta.persistence.*;
 public class Member {
     @Id @GeneratedValue(strategy = GenerationType.IDENTITY)
     private Long id;
-    @Version private Long version;
 
     protected Member() {}
 
@@ -27,11 +27,17 @@ public class Member {
         @Id @GeneratedValue(strategy = GenerationType.IDENTITY)
         private Long id;
         private String name;
+        private UUID requestKey;
 
         protected Company() {}
 
         public Company(String name) {
+            this(name, UUID.randomUUID());
+        }
+
+        public Company(String name, UUID requestKey) {
             this.name = name;
+            this.requestKey = requestKey;
         }
 
         public String id() { return id.toString(); }
@@ -40,18 +46,18 @@ public class Member {
 
     public String email;
     @ManyToOne public Company company;
-    private String hash;
-    @ElementCollection(fetch = FetchType.EAGER)
-    @CollectionTable(name = "member_roles", joinColumns = @JoinColumn(name = "member_id"))
-    @Column(name = "role")
-    @OrderColumn(name = "position")
-    private List<String> roles = new ArrayList<>();
-    private boolean ended;
+    @Column(name = "password_hash") private String hash;
+    // 회사가 없는 계정은 슈퍼어드민이다 (members_company_or_super)
+    @Column(name = "is_super_admin") private boolean superAdmin;
+    @Column(name = "is_company_admin") private boolean companyAdmin;
+    @Column(name = "is_supervisor") private boolean supervisor;
+    @Column(name = "company_access_ended_at") private OffsetDateTime endedAt;
 
     public Member(String email, Company company, String hash) {
         this.email = email;
         this.company = company;
         this.hash = hash;
+        this.superAdmin = company == null;
     }
 
     public String passwordHash() {
@@ -59,7 +65,7 @@ public class Member {
     }
 
     public boolean has(String role) {
-        return !ended && roles.contains(role);
+        return !ended() && menus().contains(role);
     }
 
     public void require(String role) {
@@ -67,8 +73,15 @@ public class Member {
     }
 
     public boolean grant(String role) {
-        if (ended) throw new BusinessException(INVITATION_UNUSABLE);
-        return !roles.contains(role) && roles.add(role);
+        if (ended()) throw new BusinessException(INVITATION_UNUSABLE);
+        if (menus().contains(role)) return false;
+        switch (role) {
+            case "super_admin" -> throw new IllegalArgumentException("슈퍼어드민은 회사 없이 만든다");
+            case "company_admin" -> companyAdmin = true;
+            case "supervisor" -> supervisor = true;
+            default -> throw new IllegalArgumentException(role);
+        }
+        return true;
     }
 
     @Override
@@ -80,15 +93,20 @@ public class Member {
     public int hashCode() { return Member.class.hashCode(); }
 
     public boolean ended() {
-        return ended;
+        return endedAt != null;
     }
 
-    public void endAccess() {
-        ended = true;
-        roles.clear();
+    public void endAccess(OffsetDateTime now) {
+        if (endedAt == null) endedAt = now;
+        companyAdmin = false;
+        supervisor = false;
     }
 
     public List<String> menus() {
+        var roles = new ArrayList<String>();
+        if (superAdmin) roles.add("super_admin");
+        if (companyAdmin) roles.add("company_admin");
+        if (supervisor) roles.add("supervisor");
         return List.copyOf(roles);
     }
 }

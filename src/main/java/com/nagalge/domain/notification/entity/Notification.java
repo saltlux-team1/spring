@@ -11,7 +11,6 @@ import jakarta.persistence.*;
 public class Notification {
     @Id @GeneratedValue(strategy = GenerationType.IDENTITY)
     private Long id;
-    @Version private Long version;
 
     protected Notification() {}
 
@@ -28,26 +27,51 @@ public class Notification {
             String rejectReason,
             boolean isRead) {}
 
-    @Column(name = "event_key")
+    @Column(name = "dedupe_key")
     public String key;
+    @Convert(converter = IdConverter.class) public String companyId;
     @Convert(converter = IdConverter.class) public String memberId;
-    @Convert(converter = IdConverter.class) public String caseId;
-    public String kind;
-    public OffsetDateTime sendAt, due;
-    private String reason;
-    public OffsetDateTime readAt, nextAttempt;
-    public int attempts;
-    private String recipient, content, deliveryId;
+    @Convert(converter = IdConverter.class) @Column(name = "handover_id") public String caseId;
+    @Convert(converter = IdConverter.class) public String invitationId;
+    public String kind, email;
+    public OffsetDateTime sendAt;
+    @Column(name = "close_due_at") public OffsetDateTime due;
+    public OffsetDateTime readAt;
+    @Column(name = "next_mail_at") public OffsetDateTime nextAttempt;
+    @Column(name = "mail_attempts") public int attempts;
+    // scheduled(예정), sent(보냄), failed(실패)
+    private String mailStatus;
 
+    // 보낼 메일. 초대 메일은 링크가 들어가도록 서비스에서 본문을 바꾼다
     public Mail mail() {
-        return deliveryId == null ? null : new Mail(recipient, kind, content, deliveryId);
+        return "scheduled".equals(mailStatus) ? new Mail(email, kind, text(), id()) : null;
     }
 
-    public void finish() {
-        recipient = content = deliveryId = null;
+    private String text() {
+        return switch (kind) {
+            case "approval_request" -> "승인 요청이 도착했습니다.";
+            case "rejection" -> "인수인계서가 반려됐습니다.";
+            case "published" -> "인수인계서가 공개됐습니다. 패키지는 준비되면 따로 알려 드려요.";
+            case "inquiry" -> "새 문의가 도착했습니다.";
+            case "package_ready" -> "워크플로우 패키지가 준비됐습니다.";
+            case "package_failed" -> "워크플로우 패키지를 만들지 못했습니다.";
+            case "knowledge_updated" -> "인수인계 지식이 업데이트됐습니다.";
+            case "deletion_notice" -> due + " 종료 전에 패키지를 받으세요";
+            case "closed" -> "인수인계 건이 종료됐습니다.";
+            default -> "";
+        };
+    }
+
+    public void finish(boolean sent) {
+        mailStatus = sent ? "sent" : "failed";
+        nextAttempt = null;
     }
 
     public record Mail(String to, String kind, String content, String deliveryId) {
+        public Mail withContent(String content) {
+            return new Mail(to, kind, content, deliveryId);
+        }
+
         @Override
         public String toString() {
             return "Mail[" + kind + "]";
@@ -55,13 +79,14 @@ public class Notification {
     }
 
     public View view(boolean access) {
+        // 반려 사유는 알림 표에 없다 (승인 요청본의 reject_reason에서 읽을 자리)
         return new View(
                 id(),
                 kind,
                 access ? caseId : null,
                 due,
                 sendAt,
-                access ? reason : null,
+                null,
                 readAt != null);
     }
 }
