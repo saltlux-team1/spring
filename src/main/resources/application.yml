@@ -18,6 +18,11 @@ spring:
     hibernate:
       ddl-auto: validate   # 테이블을 자동으로 만들지 않고, 엔티티와 맞는지 확인만 한다
 
+  servlet:
+    multipart:
+      max-file-size: 1GB
+      max-request-size: 1GB
+
   session:
     timeout: 1h
     jdbc:
@@ -49,3 +54,6 @@ nagalge:
   admin:
     email: ${NAGALGE_ADMIN_EMAIL:}
     password: ${NAGALGE_ADMIN_PASSWORD:}
+  # 자료 원본을 저장하는 폴더
+  storage:
+    dir: ${NAGALGE_STORAGE_DIR:${java.io.tmpdir}/nagalge-materials}
