@@ -91,6 +91,13 @@ public class GlobalExceptionHandler {
         return respondInvalid(List.of(new FieldErrorDetail(e.getHeaderName(), "required")));
     }
 
+    /** 파일 올리기에서 파일 칸이 없거나, 크기 제한을 넘었거나, multipart 형식이 아님 */
+    @ExceptionHandler({org.springframework.web.multipart.support.MissingServletRequestPartException.class,
+            org.springframework.web.multipart.MultipartException.class})
+    public ResponseEntity<ErrorResponse> handleMultipart(Exception e) {
+        return respond(ErrorCode.VALIDATION_FAILED);
+    }
+
     /** JSON 문법이 틀렸거나 JSON 이 아닌 본문을 보냄 */
     @ExceptionHandler({HttpMessageNotReadableException.class, HttpMediaTypeNotSupportedException.class})
     public ResponseEntity<ErrorResponse> handleUnreadableBody(Exception e) {
