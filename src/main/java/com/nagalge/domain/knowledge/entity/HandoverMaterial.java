@@ -11,7 +11,6 @@ import java.time.OffsetDateTime;
 @Getter
 @NoArgsConstructor(access = AccessLevel.PROTECTED)
 public class HandoverMaterial {
-
     @Id
     @GeneratedValue(strategy = GenerationType.IDENTITY)
     private Long id;
@@ -60,4 +59,23 @@ public class HandoverMaterial {
 
     @Column(name = "replaces_material_id")
     private Long replacesMaterialId;
+
+    public static HandoverMaterial uploaded(Long companyId, Long handoverId, Long addedBy,
+                                            String fileName, String fileFormat, long sizeBytes,
+                                            String contentHash, String storagePath,
+                                            Long replacesMaterialId) {
+        HandoverMaterial m = new HandoverMaterial();
+        m.companyId = companyId;
+        m.handoverId = handoverId;
+        m.addedBy = addedBy;
+        m.origin = "upload";
+        m.fileName = fileName;
+        m.fileFormat = fileFormat;
+        m.sizeBytes = sizeBytes;
+        m.contentHash = contentHash;
+        m.storagePath = storagePath;
+        m.status = "pending"; // 처리 전. pending, extracting, masking, indexing, graph_extracting, succeeded, failed
+        m.replacesMaterialId = replacesMaterialId;
+        return m;
+    }
 }
