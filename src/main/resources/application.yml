@@ -54,3 +54,6 @@ nagalge:
   admin:
     email: ${NAGALGE_ADMIN_EMAIL:}
     password: ${NAGALGE_ADMIN_PASSWORD:}
+  # 자료 원본을 저장하는 폴더
+  storage:
+    dir: ${NAGALGE_STORAGE_DIR:${java.io.tmpdir}/nagalge-materials}
