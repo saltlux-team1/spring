@@ -20,10 +20,21 @@ public class LocalMaterialStorage implements MaterialStorage {
     public String save(String companyId, String handoverId, InputStream content) {
         String path = companyId + "/" + handoverId + "/" + UUID.randomUUID();
         Path target = resolve(path);
+        boolean created = false;
         try (content) {
             Files.createDirectories(target.getParent());
-            Files.copy(content, target);
+            try (var output = Files.newOutputStream(target, StandardOpenOption.CREATE_NEW, StandardOpenOption.WRITE)) {
+                created = true;
+                content.transferTo(output);
+            }
         } catch (IOException e) {
+            if (created) {
+                try {
+                    Files.deleteIfExists(target);
+                } catch (IOException cleanupError) {
+                    e.addSuppressed(cleanupError);
+                }
+            }
             throw new UncheckedIOException(e);
         }
         return path;
