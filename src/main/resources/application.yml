@@ -55,3 +55,9 @@ nagalge:
   admin:
     email: ${NAGALGE_ADMIN_EMAIL:}
     password: ${NAGALGE_ADMIN_PASSWORD:}
+  # AI 서버 내부 API (Spring → AI 서버). service-token 은 AI 서버의 BACKEND_SERVICE_TOKEN 과 같은 값
+  ai:
+    base-url: ${AI_BASE_URL:http://localhost:8000}
+    service-token: ${BACKEND_SERVICE_TOKEN:}
+    connect-timeout-ms: 3000
+    read-timeout-ms: 60000
