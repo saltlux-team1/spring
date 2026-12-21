@@ -1,5 +1,6 @@
 package com.nagalge.domain.knowledge;
 
+import static org.hamcrest.Matchers.nullValue;
 import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.post;
 import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.jsonPath;
 import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.status;
@@ -64,6 +65,26 @@ class EvidenceSearchIntegrationTest {
                 .andExpect(jsonPath("$.candidates[0].score").value(1.0))
                 .andExpect(jsonPath("$.candidates[0].docId").value("DOC-1"))
                 .andExpect(jsonPath("$.candidates[1].text").value("건1 다른 조각"));
+    }
+
+    @Test
+    void 근거와_출처를_명세_형식으로_돌려준다() throws Exception {
+        mvc.perform(search(body(companyA, handover1, vector(1), 1)))
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$.candidates[0].evidence.kind").value("chunk"))
+                .andExpect(jsonPath("$.candidates[0].evidence.id").isString())
+                .andExpect(jsonPath("$.candidates[0].source.kind").value("material"))
+                .andExpect(jsonPath("$.candidates[0].source.fileName").value("a.docx"))
+                .andExpect(jsonPath("$.candidates[0].source.location").value("p001"))
+                .andExpect(jsonPath("$.candidates[0].source.date").value("2026-11-03"));
+    }
+
+    @Test
+    void 자료_날짜가_없으면_date는_null() throws Exception {
+        jdbc.update("update handover_materials set file_dated_at = null where handover_id = ?", handover1);
+        mvc.perform(search(body(companyA, handover1, vector(1), 1)))
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$.candidates[0].source.date").value(nullValue()));
     }
 
     @Test
@@ -163,8 +184,10 @@ class EvidenceSearchIntegrationTest {
     private long material(long companyId, long handoverId, long memberId) {
         return jdbc.queryForObject("""
                 insert into handover_materials
-                    (company_id, handover_id, origin, file_name, file_format, size_bytes, content_hash, status, added_by)
-                values (?, ?, 'upload', 'a.docx', 'docx', 1, ?, 'succeeded', ?) returning id
+                    (company_id, handover_id, origin, file_name, file_format, size_bytes, content_hash, status, added_by,
+                     file_dated_at)
+                values (?, ?, 'upload', 'a.docx', 'docx', 1, ?, 'succeeded', ?, '2026-11-03 09:00:00+09')
+                returning id
                 """, Long.class, companyId, handoverId, UUID.randomUUID().toString(), memberId);
     }
 
