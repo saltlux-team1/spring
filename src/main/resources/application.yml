@@ -20,8 +20,9 @@ spring:
 
   servlet:
     multipart:
-      max-file-size: 1GB
-      max-request-size: 1GB
+      # 파일별 용량은 서비스에서 검사한다. 요청 전체는 multipart 헤더까지 포함해 2GB로 제한한다.
+      max-file-size: -1
+      max-request-size: 2GB
 
   session:
     timeout: 1h
