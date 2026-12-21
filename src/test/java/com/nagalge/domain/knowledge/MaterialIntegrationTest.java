@@ -322,8 +322,12 @@ class MaterialIntegrationTest {
     void invalidInputTellsFieldAndReason() throws Exception {
         invalid(mvc.perform(multipart(path + "/materials").file(file("a.pdf", "a")).cookie(writer)),
                 "Idempotency-Key", "required");
+        for (String malformedKey : List.of("abc", "1-1-1-1-1")) {
+            invalid(mvc.perform(multipart(path + "/materials").file(file("a.pdf", "a")).cookie(writer)
+                    .header("Idempotency-Key", malformedKey)), "Idempotency-Key", "invalid_format");
+        }
         invalid(mvc.perform(multipart(path + "/materials").file(file("a.pdf", "a")).cookie(writer)
-                .header("Idempotency-Key", "abc")), "Idempotency-Key", "invalid_format");
+                .header("Idempotency-Key", " ")), "Idempotency-Key", "required");
         invalid(upload(writer, UUID.randomUUID()), "files", "required");
         invalid(mvc.perform(multipart(path + "/materials").file(file("b.pdf", "b")).file(file("c.pdf", "c"))
                 .part(replaces("1")).cookie(writer)
@@ -335,12 +339,33 @@ class MaterialIntegrationTest {
     }
 
     @Test
+    void malformedMultipartTellsFieldAndReason() throws Exception {
+        var request = HttpRequest.newBuilder(URI.create("http://localhost:" + port + path + "/materials"))
+                .header("Content-Type", "multipart/form-data")
+                .header("Cookie", "nagalge_session=" + writer.getValue())
+                .header("Idempotency-Key", UUID.randomUUID().toString())
+                .POST(HttpRequest.BodyPublishers.ofString("multipart body without a boundary"))
+                .build();
+
+        try (var client = HttpClient.newHttpClient()) {
+            var response = client.send(request, HttpResponse.BodyHandlers.ofString());
+            assertEquals(422, response.statusCode(), response.body());
+            var body = json.readTree(response.body());
+            assertEquals("VALIDATION_FAILED", body.at("/businessCode").asString());
+            assertEquals("files", body.at("/errors/0/field").asString());
+            assertEquals("invalid_format", body.at("/errors/0/reason").asString());
+        }
+    }
+
+    @Test
     void docsShowReplacesMaterialIdInBody() throws Exception {
         String post = "$.paths['/api/v1/handovers/{handoverId}/materials'].post";
         String form = post + ".requestBody.content['multipart/form-data'].schema.properties";
         mvc.perform(get("/v3/api-docs")).andExpect(status().isOk())
                 .andExpect(jsonPath(form + ".files.type").value("array"))
                 .andExpect(jsonPath(form + ".replacesMaterialId.type").value("string"))
+                .andExpect(jsonPath(post + ".parameters[?(@.name == 'Idempotency-Key')].in").value(Matchers.contains("header")))
+                .andExpect(jsonPath(post + ".parameters[?(@.name == 'Idempotency-Key')].schema.format").value(Matchers.contains("uuid")))
                 .andExpect(jsonPath(post + ".parameters[?(@.name == 'replacesMaterialId')]").isEmpty());
     }
 
