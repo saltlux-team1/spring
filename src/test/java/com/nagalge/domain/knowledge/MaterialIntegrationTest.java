@@ -8,11 +8,15 @@ import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.
 import com.nagalge.domain.account.entity.Member;
 import com.nagalge.domain.account.repository.*;
 import com.nagalge.domain.account.service.AccountService;
+import com.nagalge.domain.handover.repository.HandoverRepository;
 import com.nagalge.domain.handover.service.HandoverService;
 import com.nagalge.domain.knowledge.repository.HandoverMaterialRepository;
+import com.nagalge.domain.knowledge.service.MaterialService;
 import com.nagalge.domain.notification.entity.Notification;
 import com.nagalge.domain.notification.service.MailSender;
 import com.nagalge.domain.notification.service.NotificationService;
+import com.nagalge.global.exception.BusinessException;
+import com.nagalge.global.exception.ErrorCode;
 
 import jakarta.servlet.MultipartConfigElement;
 import jakarta.servlet.http.Cookie;
@@ -31,6 +35,7 @@ import org.springframework.test.context.bean.override.mockito.MockitoSpyBean;
 import org.springframework.test.json.JsonCompareMode;
 import org.springframework.test.web.servlet.*;
 import org.springframework.test.web.servlet.request.MockMultipartHttpServletRequestBuilder;
+import org.springframework.transaction.support.TransactionTemplate;
 
 import tools.jackson.databind.ObjectMapper;
 
@@ -40,6 +45,7 @@ import java.net.http.HttpRequest;
 import java.net.http.HttpResponse;
 import java.time.OffsetDateTime;
 import java.util.*;
+import java.util.concurrent.CountDownLatch;
 import java.util.concurrent.Executors;
 import java.util.concurrent.TimeUnit;
 
@@ -54,9 +60,12 @@ class MaterialIntegrationTest {
     @Autowired CompanyRepository companies;
     @Autowired NotificationService notifications;
     @Autowired HandoverService cases;
+    @Autowired MaterialService materialService;
+    @Autowired TransactionTemplate transactions;
     @Autowired JdbcTemplate jdbc;
     @MockitoBean MailSender mail;
     @MockitoSpyBean HandoverMaterialRepository materialRepository;
+    @MockitoSpyBean HandoverRepository handoverRepository;
     @LocalServerPort int port;
     private final String base = "/api/v1";
     private Member owner;
@@ -124,6 +133,10 @@ class MaterialIntegrationTest {
 
     private ResultActions materials(String casePath, Cookie who) throws Exception {
         return mvc.perform(get(casePath + "/materials").cookie(who));
+    }
+
+    private ResultActions finishCollection(String casePath, Cookie who, UUID key) throws Exception {
+        return mvc.perform(post(casePath + "/collection/finish").cookie(who).header("Idempotency-Key", key));
     }
 
     // 파일을 하나 올리고 AI 서버가 처리한 것처럼 상태를 바꾼다
@@ -404,6 +417,234 @@ class MaterialIntegrationTest {
                 .andExpect(status().isOk());
         uploadTo(other.path(), other.writer(), key, file("a.pdf", "a"))
                 .andExpect(status().isNotFound()).andExpect(code("NOT_FOUND"));
+    }
+
+    @Test
+    void finishCollectionKeepsLaterUploadsForTheNextRound() throws Exception {
+        upload(writer, UUID.randomUUID(), file("first.pdf", "1"), file("second.pdf", "2"))
+                .andExpect(status().isOk());
+
+        UUID firstKey = UUID.randomUUID();
+        finishCollection(path, writer, firstKey).andExpect(status().isAccepted())
+                .andExpect(content().json("""
+                        {"materialStatus":"processing","queuedCount":2}
+                        """, JsonCompareMode.STRICT));
+
+        long caseId = Long.parseLong(id);
+        assertEquals(List.of("first.pdf", "second.pdf"), jdbc.queryForList("""
+                select m.file_name from jobs j join handover_materials m on j.target_id = m.id
+                where j.handover_id = ? and j.company_id = m.company_id and j.handover_id = m.handover_id
+                  and j.kind = 'material_process' and j.target_type = 'material' and j.status = 'waiting'
+                order by j.id
+                """, String.class, caseId));
+        assertEquals(1L, jdbc.queryForObject("select count(distinct round_key) from jobs where handover_id = ?",
+                Long.class, caseId));
+        materials(path, cookie).andExpect(status().isOk())
+                .andExpect(jsonPath("$.materialStatus").value("processing"))
+                .andExpect(jsonPath("$.pendingCount").value(0));
+
+        assertEquals(ErrorCode.MATERIAL_PROCESSING,
+                assertThrows(BusinessException.class, () -> cases.review(owner, id, "approval_pending")).getErrorCode());
+        upload(writer, UUID.randomUUID(), file("later.pdf", "3")).andExpect(status().isOk());
+        finishCollection(path, writer, UUID.randomUUID()).andExpect(status().isAccepted())
+                .andExpect(jsonPath("$.queuedCount").value(2));
+        materials(path, writer).andExpect(status().isOk())
+                .andExpect(jsonPath("$.pendingCount").value(1));
+        assertEquals(2L, jdbc.queryForObject("select count(*) from jobs where handover_id = ?", Long.class, caseId));
+
+        // 워커가 첫 회차를 완료한 뒤 기존 키를 재사용해도 새 회차는 만들어지지 않는다.
+        jdbc.update("update handover_materials set status = 'succeeded' where handover_id = ? and file_name <> 'later.pdf'", caseId);
+        jdbc.update("update jobs set status = 'succeeded', finished_at = now() where handover_id = ?", caseId);
+        jdbc.update("update handovers set material_status = 'collecting' where id = ?", caseId);
+        finishCollection(path, writer, firstKey).andExpect(status().isAccepted())
+                .andExpect(jsonPath("$.queuedCount").value(2));
+        finishCollection(path, writer, UUID.randomUUID()).andExpect(status().isAccepted())
+                .andExpect(jsonPath("$.queuedCount").value(1));
+        assertEquals(2L, jdbc.queryForObject("select count(distinct round_key) from jobs where handover_id = ?",
+                Long.class, caseId));
+    }
+
+    @Test
+    void concurrentFinishRequestsCreateOneRound() throws Exception {
+        upload(writer, UUID.randomUUID(), file("first.pdf", "1")).andExpect(status().isOk());
+
+        var start = new CountDownLatch(1);
+        try (var executor = Executors.newFixedThreadPool(2)) {
+            var first = executor.submit(() -> {
+                start.await();
+                return finishCollection(path, writer, UUID.randomUUID()).andReturn();
+            });
+            var second = executor.submit(() -> {
+                start.await();
+                return finishCollection(path, writer, UUID.randomUUID()).andReturn();
+            });
+            start.countDown();
+            for (var response : List.of(first, second)) {
+                var result = response.get(10, TimeUnit.SECONDS).getResponse();
+                assertEquals(202, result.getStatus(), result.getContentAsString());
+                assertEquals(1, json.readTree(result.getContentAsByteArray()).at("/queuedCount").asInt());
+            }
+        }
+        assertEquals(1L, jdbc.queryForObject("select count(*) from jobs where handover_id = ?",
+                Long.class, Long.parseLong(id)));
+    }
+
+    @Test
+    void finishCollectionAcceptsADeletionOnlyRound() throws Exception {
+        long caseId = Long.parseLong(id);
+        long companyId = Long.parseLong(owner.company.id());
+        Long cleanupJob = jdbc.queryForObject("""
+                insert into jobs (company_id, handover_id, kind, status, target_type, target_id, round_key, dedupe_key)
+                values (?, ?, 'graph_build', 'waiting', 'material', 987, ?, ?)
+                returning id
+                """, Long.class, companyId, caseId, UUID.randomUUID(), "cleanup/" + id);
+
+        finishCollection(path, writer, UUID.randomUUID()).andExpect(status().isAccepted())
+                .andExpect(content().json("""
+                        {"materialStatus":"processing","queuedCount":0}
+                        """, JsonCompareMode.STRICT));
+        assertEquals(List.of(Long.toString(cleanupJob)), jdbc.queryForList("""
+                select jsonb_array_elements_text(payload -> 'cleanupJobIds') from jobs
+                where handover_id = ? and kind = 'graph_build' and target_type is null and status = 'waiting'
+                """, String.class, caseId));
+        finishCollection(path, writer, UUID.randomUUID()).andExpect(status().isAccepted())
+                .andExpect(jsonPath("$.queuedCount").value(0));
+        assertEquals(2L, jdbc.queryForObject("select count(*) from jobs where handover_id = ?", Long.class, caseId));
+    }
+
+    @Test
+    void graphRebuildWaitsForBothFileProcessingAndDeletionCleanup() throws Exception {
+        upload(writer, UUID.randomUUID(), file("new.pdf", "new")).andExpect(status().isOk());
+        long caseId = Long.parseLong(id);
+        Long cleanupJob = jdbc.queryForObject("""
+                insert into jobs (company_id, handover_id, kind, status, target_type, target_id, round_key, dedupe_key)
+                values (?, ?, 'graph_build', 'waiting', 'material', 987, ?, ?)
+                returning id
+                """, Long.class, Long.parseLong(owner.company.id()), caseId, UUID.randomUUID(), "cleanup/" + id);
+
+        finishCollection(path, writer, UUID.randomUUID()).andExpect(status().isAccepted())
+                .andExpect(jsonPath("$.queuedCount").value(1));
+        String graphDue = """
+                select run_at <= now() from jobs
+                where handover_id = ? and kind = 'graph_build' and target_type is null
+                """;
+        materialService.releaseReadyGraphRebuilds();
+        assertFalse(jdbc.queryForObject(graphDue, Boolean.class, caseId));
+
+        jdbc.update("update jobs set status = 'failed', finished_at = now() where id = ?", cleanupJob);
+        jdbc.update("""
+                update jobs set status = 'succeeded', finished_at = now()
+                where handover_id = ? and kind = 'material_process'
+                """, caseId);
+        materialService.releaseReadyGraphRebuilds();
+        assertFalse(jdbc.queryForObject(graphDue, Boolean.class, caseId));
+
+        jdbc.update("update jobs set status = 'succeeded', finished_at = now() where id = ?", cleanupJob);
+        materialService.releaseReadyGraphRebuilds();
+        assertTrue(jdbc.queryForObject(graphDue, Boolean.class, caseId));
+    }
+
+    @Test
+    void finishCollectionAcceptsDeletionEvenAfterItsCleanupFinished() throws Exception {
+        // 자료 삭제의 정리 작업은 바로 접수되므로 [수집 끝내기]를 누르기 전에 끝나 있을 수 있다
+        long caseId = Long.parseLong(id);
+        Long cleanupJob = jdbc.queryForObject("""
+                insert into jobs (company_id, handover_id, kind, status, target_type, target_id, round_key, dedupe_key,
+                                  finished_at)
+                values (?, ?, 'graph_build', 'succeeded', 'material', 987, ?, ?, now())
+                returning id
+                """, Long.class, Long.parseLong(owner.company.id()), caseId, UUID.randomUUID(), "cleanup/" + id);
+
+        finishCollection(path, writer, UUID.randomUUID()).andExpect(status().isAccepted())
+                .andExpect(jsonPath("$.queuedCount").value(0));
+        assertEquals(List.of(Long.toString(cleanupJob)), jdbc.queryForList("""
+                select jsonb_array_elements_text(payload -> 'cleanupJobIds') from jobs
+                where handover_id = ? and kind = 'graph_build' and target_type is null
+                """, String.class, caseId));
+
+        // 이미 회차에 넣은 삭제는 다시 처리하지 않는다
+        jdbc.update("update jobs set status = 'succeeded', finished_at = now() where handover_id = ?", caseId);
+        jdbc.update("update handovers set material_status = 'completed' where id = ?", caseId);
+        finishCollection(path, writer, UUID.randomUUID())
+                .andExpect(status().isConflict()).andExpect(code("NOTHING_TO_PROCESS"));
+    }
+
+    @Test
+    void finishCollectionChecksHeaderAccessAndDraftingState() throws Exception {
+        mvc.perform(post(path + "/collection/finish").header("Idempotency-Key", UUID.randomUUID()))
+                .andExpect(status().isUnauthorized()).andExpect(code("UNAUTHENTICATED"));
+        invalid(mvc.perform(post(path + "/collection/finish").cookie(writer)), "Idempotency-Key", "required");
+        invalid(mvc.perform(post(path + "/collection/finish").cookie(writer).header("Idempotency-Key", "1-1-1-1-1")),
+                "Idempotency-Key", "invalid_format");
+        finishCollection(base + "/handovers/bad", writer, UUID.randomUUID())
+                .andExpect(status().isNotFound()).andExpect(code("NOT_FOUND"));
+        Case other = newCase("active_predecessor");
+        finishCollection(other.path(), writer, UUID.randomUUID())
+                .andExpect(status().isNotFound()).andExpect(code("NOT_FOUND"));
+        finishCollection(path, cookie, UUID.randomUUID()).andExpect(status().isForbidden()).andExpect(code("FORBIDDEN"));
+        Cookie successor = signup(link("b" + suffix + "@example.org"));
+        finishCollection(path, successor, UUID.randomUUID())
+                .andExpect(status().isForbidden()).andExpect(code("FORBIDDEN"));
+
+        finishCollection(path, writer, UUID.randomUUID())
+                .andExpect(status().isConflict()).andExpect(code("NOTHING_TO_PROCESS"));
+        cases.review(owner, id, "approval_pending");
+        finishCollection(path, writer, UUID.randomUUID())
+                .andExpect(status().isConflict()).andExpect(code("APPROVAL_PENDING"));
+        cases.review(owner, id, "approved");
+        finishCollection(path, writer, UUID.randomUUID())
+                .andExpect(status().isConflict()).andExpect(code("HANDOVER_NOT_DRAFTING"));
+    }
+
+    @Test
+    void directWritingKeepsTheRoundAndPreventsReplayByTheFormerWriter() throws Exception {
+        Case other = newCase("active_predecessor");
+        uploadTo(other.path(), other.writer(), UUID.randomUUID(), file("first.pdf", "1")).andExpect(status().isOk());
+        UUID key = UUID.randomUUID();
+        finishCollection(other.path(), other.writer(), key).andExpect(status().isAccepted())
+                .andExpect(jsonPath("$.queuedCount").value(1));
+
+        directWrite(other.path());
+        finishCollection(other.path(), other.writer(), key).andExpect(status().isNotFound())
+                .andExpect(code("NOT_FOUND"));
+        finishCollection(other.path(), cookie, key).andExpect(status().isAccepted())
+                .andExpect(jsonPath("$.queuedCount").value(1));
+        assertEquals(1L, jdbc.queryForObject("select count(*) from jobs where handover_id = ?",
+                Long.class, Long.parseLong(other.id())));
+    }
+
+    @Test
+    void directWriteRechecksDraftingAfterConcurrentApprovalRequest() throws Exception {
+        long caseId = Long.parseLong(id);
+        var directReachedLock = new CountDownLatch(1);
+        var lock = mockingDetails(handoverRepository).getMockCreationSettings().getDefaultAnswer();
+
+        try (var executor = Executors.newSingleThreadExecutor()) {
+            var direct = transactions.execute(transaction -> {
+                cases.review(owner, id, "approval_pending");
+                doAnswer(invocation -> {
+                    directReachedLock.countDown();
+                    return lock.answer(invocation);
+                }).when(handoverRepository).lockHandover(caseId);
+
+                var request = executor.submit(() -> mvc.perform(post(path + "/direct-write").cookie(cookie)
+                        .header("Idempotency-Key", UUID.randomUUID()))
+                        .andExpect(status().isConflict())
+                        .andExpect(code("APPROVAL_PENDING")));
+                try {
+                    assertTrue(directReachedLock.await(5, TimeUnit.SECONDS));
+                } catch (InterruptedException e) {
+                    Thread.currentThread().interrupt();
+                    throw new AssertionError(e);
+                }
+                return request;
+            });
+            assertNotNull(direct);
+            direct.get(10, TimeUnit.SECONDS);
+        }
+        assertNull(jdbc.queryForObject("select direct_write_at from handovers where id = ?",
+                OffsetDateTime.class, caseId));
+        materials(path, writer).andExpect(status().isOk());
     }
 
     // ---- API-020 자료와 처리 상태 보기 ----
