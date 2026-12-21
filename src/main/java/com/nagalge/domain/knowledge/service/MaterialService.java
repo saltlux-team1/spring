@@ -4,8 +4,6 @@ import static com.nagalge.domain.knowledge.dto.MaterialDto.LIMIT_BYTES;
 import static com.nagalge.global.exception.ErrorCode.*;
 
 import com.nagalge.domain.account.entity.Member;
-import com.nagalge.domain.account.entity.RequestReplay;
-import com.nagalge.domain.account.repository.RequestReplayRepository;
 import com.nagalge.domain.account.service.Sessions;
 import com.nagalge.domain.handover.entity.Handover;
 import com.nagalge.domain.handover.repository.HandoverRepository;
@@ -39,10 +37,6 @@ public class MaterialService {
     private final HandoverRepository cases;
     private final HandoverMaterialRepository materialRepository;
     private final MaterialStorage storage;
-    private final RequestReplayRepository replays;
-
-    // multipart 경계·헤더 몫. 요청 크기는 파일 합계보다 이만큼까지 클 수 있다
-    static final long MULTIPART_SLACK = 1024L * 1024;
 
     private record Upload(String name, long size, String hash, MultipartFile file) {}
 
@@ -65,7 +59,7 @@ public class MaterialService {
         // 저장된 첫 응답을 다시 줄 때도 지금 권한이 있어야 한다. 상태는 새로 처리할 때만 본다 (DEC-API-06)
         materialRepository.lockHandover(caseKey);
         Handover h = writer(caseKey, m);
-        return sessions.once(m, op(handoverId), key, body,
+        return sessions.once(m, "material/" + handoverId + "/upload", key, body,
                 MaterialDto.UploadResponse.class, () -> {
                     requireDrafting(h);
                     Long replaced = null;
@@ -101,25 +95,7 @@ public class MaterialService {
                 });
     }
 
-    // 본문을 받기 전에 요청 크기로 남은 용량을 넘는지 본다 (MaterialSizeGuard)
-    public void checkSize(String token, String handoverId, UUID key, long contentLength) {
-        if (contentLength < 0) return; // 크기를 모르면 파일을 받은 뒤 파일마다 본다
-        Member m = sessions.current(token);
-        long caseKey = Sessions.parseId(handoverId);
-        Handover h = writer(caseKey, m);
-        // 이미 처리한 요청을 같은 키로 다시 보내면 첫 응답을 돌려줘야 하므로 막지 않는다
-        RequestReplay saved = replays.findByMemberIdAndApiAndRequestKey(m.id(), op(handoverId), key);
-        if (saved != null && saved.active(sessions.now())) return;
-        requireDrafting(h);
-        long remaining = LIMIT_BYTES - materialRepository.usedBytes(caseKey);
-        if (contentLength > remaining + MULTIPART_SLACK) throw invalid("files", "capacity_exceeded");
-    }
-
     // ---- 권한과 상태 ----
-
-    private static String op(String handoverId) {
-        return "material/" + handoverId + "/upload";
-    }
 
     // 지금 쓰는 사람만: 직접 작성 전환 전에는 A·A', 전환 뒤에는 C. 권한이 끝난 사람에게는 건을 숨긴다
     private Handover writer(long caseKey, Member m) {
@@ -160,6 +136,7 @@ public class MaterialService {
         String lower = u.name().toLowerCase(Locale.ROOT);
         if (lower.equals(".env") || lower.startsWith(".env.") || lower.endsWith(".env")) return "env_file";
         if (!FORMATS.contains(format(u.name()))) return "unsupported_format";
+        if (u.size() == 0) return "empty_file";
         if (u.size() > LIMIT_BYTES) return "capacity_exceeded";
         if (!seen.add(u.name() + "\n" + u.hash())
                 || materialRepository.existsByHandoverIdAndFileNameAndContentHash(caseKey, u.name(), u.hash()))
