@@ -19,6 +19,9 @@ import org.springframework.web.bind.annotation.PathVariable;
 import org.springframework.web.bind.annotation.RestControllerAdvice;
 import org.springframework.web.method.annotation.HandlerMethodValidationException;
 import org.springframework.web.method.annotation.MethodArgumentTypeMismatchException;
+import org.springframework.web.multipart.MaxUploadSizeExceededException;
+import org.springframework.web.multipart.MultipartException;
+import org.springframework.web.multipart.support.MissingServletRequestPartException;
 import org.springframework.web.servlet.resource.NoResourceFoundException;
 
 import java.util.ArrayList;
@@ -92,11 +95,15 @@ public class GlobalExceptionHandler {
         return respondInvalid(List.of(new FieldErrorDetail(e.getHeaderName(), "required")));
     }
 
-    /** 파일 올리기에서 파일 칸이 없거나, 크기 제한을 넘었거나, multipart 형식이 아님 */
-    @ExceptionHandler({org.springframework.web.multipart.support.MissingServletRequestPartException.class,
-            org.springframework.web.multipart.MultipartException.class})
-    public ResponseEntity<ErrorResponse> handleMultipart(Exception e) {
-        return respond(ErrorCode.VALIDATION_FAILED);
+    @ExceptionHandler(MissingServletRequestPartException.class)
+    public ResponseEntity<ErrorResponse> handleMissingPart(MissingServletRequestPartException e) {
+        return respondInvalid(List.of(new FieldErrorDetail(e.getRequestPartName(), "required")));
+    }
+
+    @ExceptionHandler(MultipartException.class)
+    public ResponseEntity<ErrorResponse> handleMultipart(MultipartException e) {
+        String reason = e instanceof MaxUploadSizeExceededException ? "out_of_range" : "invalid_format";
+        return respondInvalid(List.of(new FieldErrorDetail("files", reason)));
     }
 
     /** JSON 문법이 틀렸거나 JSON 이 아닌 본문을 보냄 */
