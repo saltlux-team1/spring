@@ -20,6 +20,13 @@ import java.util.UUID;
 public class MaterialController {
     private final MaterialService materialService;
 
+    // API-020 자료와 처리 상태 보기
+    @GetMapping
+    @Operation(operationId = "listMaterials", summary = "자료와 처리 상태 보기")
+    public MaterialDto.MaterialList list(@AuthenticationPrincipal String token, @PathVariable String handoverId) {
+        return materialService.list(token, handoverId);
+    }
+
     // API-021 자료 올리기
     @PostMapping(consumes = MediaType.MULTIPART_FORM_DATA_VALUE)
     @Operation(operationId = "uploadMaterials", summary = "자료 올리기")
