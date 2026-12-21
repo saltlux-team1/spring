@@ -9,12 +9,14 @@ import com.nagalge.domain.account.entity.Member;
 import com.nagalge.domain.account.repository.*;
 import com.nagalge.domain.account.service.AccountService;
 import com.nagalge.domain.handover.service.HandoverService;
+import com.nagalge.domain.knowledge.repository.HandoverMaterialRepository;
 import com.nagalge.domain.notification.entity.Notification;
 import com.nagalge.domain.notification.service.MailSender;
 import com.nagalge.domain.notification.service.NotificationService;
 
 import jakarta.servlet.http.Cookie;
 
+import org.hamcrest.Matchers;
 import org.junit.jupiter.api.*;
 import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.boot.test.context.SpringBootTest;
@@ -24,6 +26,8 @@ import org.springframework.jdbc.core.JdbcTemplate;
 import org.springframework.mock.web.MockMultipartFile;
 import org.springframework.mock.web.MockPart;
 import org.springframework.test.context.bean.override.mockito.MockitoBean;
+import org.springframework.test.context.bean.override.mockito.MockitoSpyBean;
+import org.springframework.test.json.JsonCompareMode;
 import org.springframework.test.web.servlet.*;
 import org.springframework.test.web.servlet.request.MockMultipartHttpServletRequestBuilder;
 
@@ -33,7 +37,10 @@ import java.net.URI;
 import java.net.http.HttpClient;
 import java.net.http.HttpRequest;
 import java.net.http.HttpResponse;
+import java.time.OffsetDateTime;
 import java.util.*;
+import java.util.concurrent.Executors;
+import java.util.concurrent.TimeUnit;
 
 @SpringBootTest(webEnvironment = SpringBootTest.WebEnvironment.RANDOM_PORT)
 @AutoConfigureMockMvc
@@ -47,6 +54,7 @@ class MaterialIntegrationTest {
     @Autowired HandoverService cases;
     @Autowired JdbcTemplate jdbc;
     @MockitoBean MailSender mail;
+    @MockitoSpyBean HandoverMaterialRepository materialRepository;
     @LocalServerPort int port;
     private final String base = "/api/v1";
     private Member owner;
@@ -110,6 +118,24 @@ class MaterialIntegrationTest {
         MockMultipartHttpServletRequestBuilder req = multipart(casePath + "/materials");
         for (var f : files) req.file(f);
         return mvc.perform(req.cookie(who).header("Idempotency-Key", key));
+    }
+
+    private ResultActions materials(String casePath, Cookie who) throws Exception {
+        return mvc.perform(get(casePath + "/materials").cookie(who));
+    }
+
+    // 파일을 하나 올리고 AI 서버가 처리한 것처럼 상태를 바꾼다
+    private String material(String name, String status, String failureCode) throws Exception {
+        String material = field(upload(writer, UUID.randomUUID(), file(name, name))
+                .andExpect(jsonPath("$.results[0].outcome").value("accepted")), "/results/0/materialId");
+        jdbc.update("update handover_materials set status = ?, failure_code = ? where id = ?",
+                status, failureCode, Long.valueOf(material));
+        return material;
+    }
+
+    private void directWrite(String casePath) throws Exception {
+        mvc.perform(post(casePath + "/direct-write").cookie(cookie).header("Idempotency-Key", UUID.randomUUID()))
+                .andExpect(status().isOk());
     }
 
     private record Case(String id, String path, Cookie writer) {}
@@ -329,5 +355,149 @@ class MaterialIntegrationTest {
                 .andExpect(status().isOk());
         uploadTo(other.path(), other.writer(), key, file("a.pdf", "a"))
                 .andExpect(status().isNotFound()).andExpect(code("NOT_FOUND"));
+    }
+
+    // ---- API-020 자료와 처리 상태 보기 ----
+
+    @Test
+    void listShowsFileInfoAndStatusOnly() throws Exception {
+        // 자료가 없어도 빈 목록을 준다
+        materials(path, writer).andExpect(status().isOk()).andExpect(content().json("""
+                {"materialStatus":"collecting","usedBytes":0,"limitBytes":1073741824,"pendingCount":0,"items":[]}
+                """, JsonCompareMode.STRICT));
+        String first = field(upload(writer, UUID.randomUUID(), file("정산_2026-11.xlsx", "12345")),
+                "/results/0/materialId");
+        String second = field(upload(writer, UUID.randomUUID(), file("거래처.PDF", "123")), "/results/0/materialId");
+        // 원본을 지운 자료도 목록에 남는다
+        jdbc.update("""
+                update handover_materials set status = 'succeeded', storage_path = null, original_deleted_at = now(),
+                added_at = '2026-12-14T01:00:00Z' where id = ?""", Long.valueOf(first));
+        jdbc.update("""
+                update handover_materials set origin = 'google_drive', added_at = '2026-12-14T20:30:00Z'
+                where id = ?""", Long.valueOf(second));
+        // 내용 지문이나 저장 위치 같은 다른 칸이 섞이면 실패한다. 시각은 +09:00
+        materials(path, writer).andExpect(status().isOk()).andExpect(content().json("""
+                {"materialStatus":"collecting","usedBytes":8,"limitBytes":1073741824,"pendingCount":1,"items":[
+                {"id":"%s","fileName":"정산_2026-11.xlsx","fileFormat":"xlsx","sizeBytes":5,"origin":"upload",
+                "addedAt":"2026-12-14T10:00:00+09:00","status":"succeeded","failureCode":null,"originalDeleted":true},
+                {"id":"%s","fileName":"거래처.PDF","fileFormat":"pdf","sizeBytes":3,"origin":"google_drive",
+                "addedAt":"2026-12-15T05:30:00+09:00","status":"pending","failureCode":null,"originalDeleted":false}]}
+                """.formatted(first, second), JsonCompareMode.STRICT));
+    }
+
+    @Test
+    void listUsesSameSnapshotWhenUploadCommits() throws Exception {
+        long handoverId = Long.parseLong(id);
+        jdbc.update("update handovers set material_status = 'completed' where id = ?", handoverId);
+
+        var query = mockingDetails(materialRepository).getMockCreationSettings().getDefaultAnswer();
+        try (var executor = Executors.newSingleThreadExecutor()) {
+            doAnswer(invocation -> {
+                var items = query.answer(invocation);
+                // C가 목록을 읽는 도중 작성자의 업로드가 별도 트랜잭션에서 커밋된다.
+                executor.submit(() -> {
+                    upload(writer, UUID.randomUUID(), file("new.pdf", "new"))
+                            .andExpect(status().isOk())
+                            .andExpect(jsonPath("$.results[0].outcome").value("accepted"));
+                    return null;
+                }).get(10, TimeUnit.SECONDS);
+                return items;
+            }).doAnswer(query).when(materialRepository).findByHandoverIdOrderById(handoverId);
+
+            materials(path, cookie).andExpect(status().isOk())
+                    .andExpect(jsonPath("$.materialStatus").value("completed"))
+                    .andExpect(jsonPath("$.usedBytes").value(0))
+                    .andExpect(jsonPath("$.pendingCount").value(0))
+                    .andExpect(jsonPath("$.items").isEmpty());
+
+            materials(path, cookie).andExpect(status().isOk())
+                    .andExpect(jsonPath("$.materialStatus").value("collecting"))
+                    .andExpect(jsonPath("$.usedBytes").value(3))
+                    .andExpect(jsonPath("$.pendingCount").value(1))
+                    .andExpect(jsonPath("$.items[0].fileName").value("new.pdf"));
+        }
+    }
+
+    @Test
+    void listMarksOnlyFailedFile() throws Exception {
+        material("a.pdf", "succeeded", null);
+        material("b.pdf", "failed", "PARSE_FAILED");
+        material("c.pdf", "succeeded", null);
+        jdbc.update("update handovers set material_status = 'failed' where id = ?", Long.valueOf(id));
+        materials(path, writer).andExpect(status().isOk())
+                .andExpect(jsonPath("$.materialStatus").value("failed"))
+                .andExpect(jsonPath("$.pendingCount").value(0))
+                .andExpect(jsonPath("$.items[*].fileName").value(Matchers.contains("a.pdf", "b.pdf", "c.pdf")))
+                .andExpect(jsonPath("$.items[*].status").value(Matchers.contains("succeeded", "failed", "succeeded")))
+                .andExpect(jsonPath("$.items[*].failureCode").value(Matchers.contains(null, "PARSE_FAILED", null)));
+    }
+
+    @Test
+    void supervisorSeesEachStageBeforeDirectWrite() throws Exception {
+        List<String> stages = List.of("pending", "extracting", "masking", "indexing", "graph_extracting", "succeeded");
+        for (String stage : stages) material(stage + ".pdf", stage, null);
+        jdbc.update("update handovers set material_status = 'processing' where id = ?", Long.valueOf(id));
+        materials(path, cookie).andExpect(status().isOk())
+                .andExpect(jsonPath("$.materialStatus").value("processing"))
+                .andExpect(jsonPath("$.items[*].status").value(Matchers.contains(stages.toArray())))
+                // 처리 중인 파일은 빼고 '처리 전'만 센다
+                .andExpect(jsonPath("$.pendingCount").value(1));
+    }
+
+    @Test
+    void listFollowsAccess() throws Exception {
+        material("a.pdf", "succeeded", null);
+        mvc.perform(get(path + "/materials")).andExpect(status().isUnauthorized()).andExpect(code("UNAUTHENTICATED"));
+        for (String wrong : List.of("abc", "0", "999999999", "99999999999999999999"))
+            materials(base + "/handovers/" + wrong, writer)
+                    .andExpect(status().isNotFound()).andExpect(code("NOT_FOUND"));
+        // 같은 회사라도 다른 건의 작성자에게는 건을 숨긴다
+        Case other = newCase("active_predecessor");
+        materials(path, other.writer()).andExpect(status().isNotFound()).andExpect(code("NOT_FOUND"));
+        materials(other.path(), writer).andExpect(status().isNotFound()).andExpect(code("NOT_FOUND"));
+        // C는 자기 건만 본다. 회사 관리자(D)도 그 건의 C가 아니면 볼 수 없다
+        Member another = accounts.create("c" + suffix + "@example.org", owner.company, "test");
+        another.grant("supervisor");
+        members.save(another);
+        Cookie anotherCookie = mvc.perform(post(base + "/auth/login").contentType("application/json")
+                        .content(json.writeValueAsString(Map.of("email", another.email, "password", "test"))))
+                .andExpect(status().isOk()).andReturn().getResponse().getCookie("nagalge_session");
+        materials(path, anotherCookie).andExpect(status().isNotFound()).andExpect(code("NOT_FOUND"));
+        String anotherPath = base + "/handovers/" + field(mvc.perform(post(base + "/handovers").cookie(anotherCookie)
+                        .contentType("application/json").header("Idempotency-Key", UUID.randomUUID()).content("""
+                                {"questions":[{"sectionName":"업무","text":"절차","required":true}],
+                                "writer":{"email":"p%s@example.org","role":"predecessor"},
+                                "successor":{"email":"q%s@example.org"}}
+                                """.formatted(suffix, suffix)))
+                .andExpect(status().isCreated()), "/handover/id");
+        materials(anotherPath, anotherCookie).andExpect(status().isOk());
+        materials(anotherPath, cookie).andExpect(status().isNotFound()).andExpect(code("NOT_FOUND"));
+        // 다른 건의 자료는 섞이지 않는다
+        materials(other.path(), other.writer()).andExpect(status().isOk())
+                .andExpect(jsonPath("$.items").isEmpty());
+        // 직접 작성으로 바뀌면 A·A'는 볼 수 없고 C는 계속 본다
+        directWrite(path);
+        directWrite(other.path());
+        materials(path, writer).andExpect(status().isNotFound()).andExpect(code("NOT_FOUND"));
+        materials(other.path(), other.writer()).andExpect(status().isNotFound()).andExpect(code("NOT_FOUND"));
+        materials(path, cookie).andExpect(status().isOk()).andExpect(jsonPath("$.items.length()").value(1));
+    }
+
+    @Test
+    void listStaysReadableUntilCaseCloses() throws Exception {
+        material("a.pdf", "succeeded", null);
+        Cookie successor = signup(link("b" + suffix + "@example.org"));
+        materials(path, successor).andExpect(status().isForbidden()).andExpect(code("FORBIDDEN"));
+        for (String next : List.of("approval_pending", "approved")) {
+            cases.review(owner, id, next);
+            for (Cookie who : List.of(writer, cookie))
+                materials(path, who).andExpect(status().isOk()).andExpect(jsonPath("$.items.length()").value(1));
+        }
+        // 공개된 뒤에도 B는 자료를 볼 수 없다
+        materials(path, successor).andExpect(status().isForbidden()).andExpect(code("FORBIDDEN"));
+        jdbc.update("update handovers set close_due_at = ? where id = ?",
+                OffsetDateTime.now().minusSeconds(1), Long.valueOf(id));
+        for (Cookie who : List.of(writer, cookie, successor))
+            materials(path, who).andExpect(status().isNotFound()).andExpect(code("NOT_FOUND"));
     }
 }
