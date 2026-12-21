@@ -18,6 +18,7 @@ import jakarta.servlet.http.Cookie;
 import org.junit.jupiter.api.*;
 import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.boot.test.context.SpringBootTest;
+import org.springframework.boot.test.web.server.LocalServerPort;
 import org.springframework.boot.webmvc.test.autoconfigure.AutoConfigureMockMvc;
 import org.springframework.jdbc.core.JdbcTemplate;
 import org.springframework.mock.web.MockMultipartFile;
@@ -28,9 +29,13 @@ import org.springframework.test.web.servlet.request.MockMultipartHttpServletRequ
 
 import tools.jackson.databind.ObjectMapper;
 
+import java.net.URI;
+import java.net.http.HttpClient;
+import java.net.http.HttpRequest;
+import java.net.http.HttpResponse;
 import java.util.*;
 
-@SpringBootTest
+@SpringBootTest(webEnvironment = SpringBootTest.WebEnvironment.RANDOM_PORT)
 @AutoConfigureMockMvc
 class MaterialIntegrationTest {
     @Autowired MockMvc mvc;
@@ -42,6 +47,7 @@ class MaterialIntegrationTest {
     @Autowired HandoverService cases;
     @Autowired JdbcTemplate jdbc;
     @MockitoBean MailSender mail;
+    @LocalServerPort int port;
     private final String base = "/api/v1";
     private Member owner;
     private Cookie cookie, writer;
@@ -206,27 +212,43 @@ class MaterialIntegrationTest {
     }
 
     @Test
-    void rejectsByRequestSizeBeforeReading() throws Exception {
-        UUID key = UUID.randomUUID();
-        upload(writer, key, file("a.pdf", "a")).andExpect(status().isOk());
-        // 남은 용량이 10바이트인데 요청이 2MB면 본문을 받기 전에 거절한다
+    void rejectsOnlyFilesThatDoNotFit() throws Exception {
+        // 남은 용량이 10바이트면 들어가는 파일은 받고 넘치는 파일과 빈 파일만 거절한다
         jdbc.update("update handovers set material_total_bytes = 1073741814 where id = ?", Long.valueOf(id));
-        mvc.perform(multipart(path + "/materials").file(file("big.pdf", "b"))
-                        .with(r -> { r.setContent(new byte[2 * 1024 * 1024]); return r; })
-                        .cookie(writer).header("Idempotency-Key", UUID.randomUUID()))
-                .andExpect(status().isUnprocessableContent())
-                .andExpect(jsonPath("$.businessCode").value("VALIDATION_FAILED"))
-                .andExpect(jsonPath("$.errors[0].field").value("files"))
-                .andExpect(jsonPath("$.errors[0].reason").value("capacity_exceeded"));
-        // 같은 키로 다시 보낸 요청은 크기와 상관없이 첫 응답을 돌려준다
-        mvc.perform(multipart(path + "/materials").file(file("a.pdf", "a"))
-                        .with(r -> { r.setContent(new byte[2 * 1024 * 1024]); return r; })
-                        .cookie(writer).header("Idempotency-Key", key))
+        upload(writer, UUID.randomUUID(), file("big.pdf", "12345678901"), file("small.pdf", "123"),
+                        file("empty.pdf", ""), file("fit.pdf", "1234567"), file("over.pdf", "1"))
                 .andExpect(status().isOk())
-                .andExpect(jsonPath("$.results[0].outcome").value("accepted"));
-        // 남은 용량 안이면 그대로 받는다
-        upload(writer, UUID.randomUUID(), file("b.pdf", "b")).andExpect(status().isOk())
-                .andExpect(jsonPath("$.results[0].outcome").value("accepted"));
+                .andExpect(jsonPath("$.results[0].reason").value("capacity_exceeded"))
+                .andExpect(jsonPath("$.results[1].outcome").value("accepted"))
+                .andExpect(jsonPath("$.results[2].outcome").value("rejected"))
+                .andExpect(jsonPath("$.results[2].reason").value("empty_file"))
+                .andExpect(jsonPath("$.results[3].outcome").value("accepted"))
+                .andExpect(jsonPath("$.results[4].reason").value("capacity_exceeded"))
+                .andExpect(jsonPath("$.usedBytes").value(1073741824));
+    }
+
+    // MockMvc는 Tomcat을 거치지 않으므로 Tomcat 제한(server.tomcat)은 실제 HTTP로 본다
+    @Test
+    void acceptsManyFilesAndLongKoreanName() throws Exception {
+        String longName = "가".repeat(250) + ".pdf";
+        var form = new StringBuilder();
+        for (int i = 0; i < 1100; i++)
+            form.append("--part\r\nContent-Disposition: form-data; name=\"files\"; filename=\"")
+                    .append(i == 0 ? longName : "f" + i + ".pdf")
+                    .append("\"\r\nContent-Type: application/pdf\r\n\r\n").append(i).append("\r\n");
+        var request = HttpRequest.newBuilder(URI.create("http://localhost:" + port + path + "/materials"))
+                .header("Content-Type", "multipart/form-data; boundary=part")
+                .header("Cookie", "nagalge_session=" + writer.getValue())
+                .header("Idempotency-Key", UUID.randomUUID().toString())
+                .POST(HttpRequest.BodyPublishers.ofString(form.append("--part--\r\n").toString())).build();
+        try (var client = HttpClient.newHttpClient()) {
+            var response = client.send(request, HttpResponse.BodyHandlers.ofString());
+            assertEquals(200, response.statusCode(), response.body());
+            var results = json.readTree(response.body()).at("/results");
+            assertEquals(1100, results.size());
+            assertEquals(longName, results.at("/0/fileName").asString());
+            for (var result : results) assertEquals("accepted", result.at("/outcome").asString());
+        }
     }
 
     @Test
@@ -306,11 +328,6 @@ class MaterialIntegrationTest {
         mvc.perform(post(other.path() + "/direct-write").cookie(cookie).header("Idempotency-Key", UUID.randomUUID()))
                 .andExpect(status().isOk());
         uploadTo(other.path(), other.writer(), key, file("a.pdf", "a"))
-                .andExpect(status().isNotFound()).andExpect(code("NOT_FOUND"));
-        // 요청 크기를 먼저 보는 단계(MaterialSizeGuard)에서도 막는다
-        mvc.perform(multipart(other.path() + "/materials").file(file("a.pdf", "a"))
-                        .with(r -> { r.setContent(new byte[1024]); return r; })
-                        .cookie(other.writer()).header("Idempotency-Key", key))
                 .andExpect(status().isNotFound()).andExpect(code("NOT_FOUND"));
     }
 }
