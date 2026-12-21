@@ -49,6 +49,13 @@ public class Sessions {
         return member;
     }
 
+    @Transactional(readOnly = true)
+    public Member currentForRead(String principal) {
+        if (principal == null) throw new BusinessException(UNAUTHENTICATED);
+        return accounts.findById(Long.valueOf(principal))
+                .orElseThrow(() -> new BusinessException(UNAUTHENTICATED));
+    }
+
     @Scheduled(fixedDelay = 60000)
     public void expire() {
         results.deleteByExpiresAtLessThanEqual(now());
