@@ -59,3 +59,5 @@ nagalge:
   # 자료 원본을 저장하는 폴더
   storage:
     dir: ${NAGALGE_STORAGE_DIR:${java.io.tmpdir}/nagalge-materials}
+  internal:
+    ai-service-token: ${AI_SERVICE_TOKEN:}
