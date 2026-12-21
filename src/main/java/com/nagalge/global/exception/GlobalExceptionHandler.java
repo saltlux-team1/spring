@@ -19,6 +19,8 @@ import org.springframework.web.bind.annotation.PathVariable;
 import org.springframework.web.bind.annotation.RestControllerAdvice;
 import org.springframework.web.method.annotation.HandlerMethodValidationException;
 import org.springframework.web.method.annotation.MethodArgumentTypeMismatchException;
+import org.springframework.web.multipart.MultipartException;
+import org.springframework.web.multipart.support.MissingServletRequestPartException;
 import org.springframework.web.servlet.resource.NoResourceFoundException;
 
 import java.util.ArrayList;
@@ -37,7 +39,9 @@ public class GlobalExceptionHandler {
     @ExceptionHandler(BusinessException.class)
     public ResponseEntity<ErrorResponse> handleBusiness(BusinessException e) {
         log.info("업무 예외: {}", e.getErrorCode());
-        return respond(e.getErrorCode());
+        ErrorCode code = e.getErrorCode();
+        return ResponseEntity.status(code.getStatus())
+                .body(ErrorResponse.of(code, e.getErrors(), e.getRowErrors()));
     }
 
     /** @Valid 검사에 걸림. 본문(JSON)과 폼 입력을 모두 받는다 */
@@ -83,6 +87,18 @@ public class GlobalExceptionHandler {
     @ExceptionHandler(MissingServletRequestParameterException.class)
     public ResponseEntity<ErrorResponse> handleMissingParameter(MissingServletRequestParameterException e) {
         return respondInvalid(List.of(new FieldErrorDetail(e.getParameterName(), "required")));
+    }
+
+    /** 필수 파일 칸(multipart 의 file 등)이 없음 */
+    @ExceptionHandler(MissingServletRequestPartException.class)
+    public ResponseEntity<ErrorResponse> handleMissingPart(MissingServletRequestPartException e) {
+        return respondInvalid(List.of(new FieldErrorDetail(e.getRequestPartName(), "required")));
+    }
+
+    /** multipart 가 아닌 본문을 보냈거나, 올린 파일이 크기 한도를 넘음 */
+    @ExceptionHandler(MultipartException.class)
+    public ResponseEntity<ErrorResponse> handleMultipart(MultipartException e) {
+        return respond(ErrorCode.VALIDATION_FAILED);
     }
 
     /** 필수 헤더(Idempotency-Key 등)가 없음 */
