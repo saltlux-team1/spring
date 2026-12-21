@@ -11,6 +11,7 @@ import com.nagalge.domain.knowledge.dto.MaterialDto;
 import com.nagalge.domain.knowledge.entity.HandoverMaterial;
 import com.nagalge.domain.knowledge.repository.HandoverMaterialRepository;
 import com.nagalge.global.exception.BusinessException;
+import com.nagalge.global.response.FieldErrorDetail;
 import lombok.RequiredArgsConstructor;
 import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Transactional;
@@ -44,8 +45,9 @@ public class MaterialService {
                                              List<MultipartFile> files, String replacesMaterialId) {
         Member m = sessions.current(token);
         long caseKey = Sessions.parseId(handoverId);
-        if (files == null || files.isEmpty()) throw new BusinessException(VALIDATION_FAILED);
-        if (replacesMaterialId != null && files.size() != 1) throw new BusinessException(VALIDATION_FAILED);
+        if (files == null || files.isEmpty()) throw invalid("files", "required");
+        if (replacesMaterialId != null && files.size() != 1) throw invalid("files", "invalid_length");
+        Long replacesId = replacesMaterialId == null ? null : bodyId("replacesMaterialId", replacesMaterialId);
         List<Upload> uploads = files.stream()
                 .map(f -> new Upload(name(f.getOriginalFilename()), f.getSize(), hash(f), f))
                 .toList();
@@ -54,13 +56,15 @@ public class MaterialService {
         body.put("replacesMaterialId", replacesMaterialId);
         body.put("files", uploads.stream()
                 .map(u -> List.of(String.valueOf(u.name()), u.size(), u.hash())).toList());
+        // 저장된 첫 응답을 다시 줄 때도 지금 권한이 있어야 한다. 상태는 새로 처리할 때만 본다 (DEC-API-06)
+        materialRepository.lockHandover(caseKey);
+        Handover h = writer(caseKey, m);
         return sessions.once(m, "material/" + handoverId + "/upload", key, body,
                 MaterialDto.UploadResponse.class, () -> {
-                    Handover h = writable(caseKey, m);
+                    requireDrafting(h);
                     Long replaced = null;
-                    if (replacesMaterialId != null) {
-                        HandoverMaterial target = materialRepository.findByIdAndHandoverId(
-                                Sessions.parseId(replacesMaterialId), caseKey);
+                    if (replacesId != null) {
+                        HandoverMaterial target = materialRepository.findByIdAndHandoverId(replacesId, caseKey);
                         if (target == null) throw new BusinessException(NOT_FOUND);
                         if (!"failed".equals(target.getStatus())) throw new BusinessException(NOT_RETRYABLE);
                         replaced = target.getId();
@@ -93,9 +97,8 @@ public class MaterialService {
 
     // ---- 권한과 상태 ----
 
-    // 지금 쓰는 사람: 직접 작성 전환 전에는 A·A', 전환 뒤에는 C. 작성 중만 허용
-    private Handover writable(long caseKey, Member m) {
-        materialRepository.lockHandover(caseKey);
+    // 지금 쓰는 사람만: 직접 작성 전환 전에는 A·A', 전환 뒤에는 C. 권한이 끝난 사람에게는 건을 숨긴다
+    private Handover writer(long caseKey, Member m) {
         Handover h = cases.findById(caseKey).orElse(null);
         if (h == null || !h.active(sessions.now()) || h.role(m) == null) throw new BusinessException(NOT_FOUND);
         String role = h.role(m);
@@ -103,9 +106,27 @@ public class MaterialService {
                 ? role.equals("supervisor")
                 : role.equals("predecessor") || role.equals("active_predecessor");
         if (!writer) throw new BusinessException(FORBIDDEN);
+        return h;
+    }
+
+    private static void requireDrafting(Handover h) {
         if (h.status.equals("approval_pending")) throw new BusinessException(APPROVAL_PENDING);
         if (!h.status.equals("drafting")) throw new BusinessException(HANDOVER_NOT_DRAFTING);
-        return h;
+    }
+
+    // ---- 입력 오류 ----
+
+    private static BusinessException invalid(String field, String reason) {
+        return new BusinessException(VALIDATION_FAILED, List.of(new FieldErrorDetail(field, reason)));
+    }
+
+    // 경로의 ID는 형식이 틀리면 404지만 본문의 ID는 422다 (DEC-API-03)
+    private static long bodyId(String field, String value) {
+        try {
+            return Sessions.parseId(value);
+        } catch (BusinessException e) {
+            throw invalid(field, "invalid_format");
+        }
     }
 
     // ---- 파일 ----
@@ -115,6 +136,7 @@ public class MaterialService {
         String lower = u.name().toLowerCase(Locale.ROOT);
         if (lower.equals(".env") || lower.startsWith(".env.") || lower.endsWith(".env")) return "env_file";
         if (!FORMATS.contains(format(u.name()))) return "unsupported_format";
+        if (u.size() == 0) return "empty_file";
         if (u.size() > LIMIT_BYTES) return "capacity_exceeded";
         if (!seen.add(u.name() + "\n" + u.hash())
                 || materialRepository.existsByHandoverIdAndFileNameAndContentHash(caseKey, u.name(), u.hash()))
@@ -143,7 +165,7 @@ public class MaterialService {
             for (int n; (n = in.read(buf)) > 0; ) digest.update(buf, 0, n);
             return HexFormat.of().formatHex(digest.digest());
         } catch (IOException e) {
-            throw new BusinessException(VALIDATION_FAILED);
+            throw invalid("files", "invalid_format");
         } catch (NoSuchAlgorithmException e) {
             throw new IllegalStateException(e);
         }

@@ -28,7 +28,7 @@ public class MaterialController {
             @RequestHeader("Idempotency-Key") UUID key,
             @PathVariable String handoverId,
             @RequestPart(name = "files", required = false) List<MultipartFile> files,
-            @RequestParam(name = "replacesMaterialId", required = false) String replacesMaterialId) {
+            @RequestPart(name = "replacesMaterialId", required = false) String replacesMaterialId) {
         return materialService.upload(token, handoverId, key, files, replacesMaterialId);
     }
 }
