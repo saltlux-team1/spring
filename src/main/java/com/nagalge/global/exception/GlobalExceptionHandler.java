@@ -37,7 +37,8 @@ public class GlobalExceptionHandler {
     @ExceptionHandler(BusinessException.class)
     public ResponseEntity<ErrorResponse> handleBusiness(BusinessException e) {
         log.info("업무 예외: {}", e.getErrorCode());
-        return respond(e.getErrorCode());
+        ErrorCode code = e.getErrorCode();
+        return ResponseEntity.status(code.getStatus()).body(ErrorResponse.of(code, e.getErrors()));
     }
 
     /** @Valid 검사에 걸림. 본문(JSON)과 폼 입력을 모두 받는다 */
