@@ -22,8 +22,6 @@ spring:
     multipart:
       max-file-size: 1GB
       max-request-size: 1GB
-      # 본문을 컨트롤러에서 꺼낼 때 받는다. 그래서 MaterialSizeGuard 가 크기를 먼저 보고 거절할 수 있다
-      resolve-lazily: true
 
   session:
     timeout: 1h
@@ -32,6 +30,12 @@ spring:
 
 server:
   port: 8080
+  tomcat:
+    # 자료를 한 번에 여러 개 올릴 수 있게 늘린다. 파일도 파라미터 수에 들어가서 둘 다 늘려야 한다 (기본 50개, 1000개)
+    max-part-count: 2000
+    max-parameter-count: 2000
+    # 한글로 된 긴 파일 이름도 받는다 (기본 512B)
+    max-part-header-size: 4KB
 
 # 요청을 허용할 화면(React) 주소. 여러 개면 쉼표로 나눈다
 cors:
