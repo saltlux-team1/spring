@@ -14,6 +14,7 @@ import com.nagalge.global.exception.BusinessException;
 import com.nagalge.global.response.FieldErrorDetail;
 import lombok.RequiredArgsConstructor;
 import org.springframework.stereotype.Service;
+import org.springframework.transaction.annotation.Isolation;
 import org.springframework.transaction.annotation.Transactional;
 import org.springframework.transaction.support.TransactionSynchronization;
 import org.springframework.transaction.support.TransactionSynchronizationManager;
@@ -24,6 +25,8 @@ import java.io.InputStream;
 import java.io.UncheckedIOException;
 import java.security.MessageDigest;
 import java.security.NoSuchAlgorithmException;
+import java.time.OffsetDateTime;
+import java.time.ZoneOffset;
 import java.util.*;
 
 @Service
@@ -39,6 +42,33 @@ public class MaterialService {
     private final MaterialStorage storage;
 
     private record Upload(String name, long size, String hash, MultipartFile file) {}
+
+    // API-020 자료와 처리 상태 보기: 건과 자료 목록을 같은 DB 스냅샷에서 읽는다
+    @Transactional(readOnly = true, isolation = Isolation.REPEATABLE_READ)
+    public MaterialDto.MaterialList list(String token, String handoverId) {
+        Member m = sessions.currentForRead(token);
+        long caseKey = Sessions.parseId(handoverId);
+        Handover h = participant(caseKey, m);
+        // C는 전환 전에도 읽는다. B는 건은 볼 수 있어도 자료는 볼 수 없다
+        String role = h.role(m);
+        if (!role.equals("supervisor") && !writes(role)) throw new BusinessException(FORBIDDEN);
+        List<MaterialDto.MaterialItem> items = materialRepository.findByHandoverIdOrderById(caseKey).stream()
+                .map(MaterialService::item).toList();
+        long pending = items.stream().filter(i -> i.status().equals("pending")).count();
+        return new MaterialDto.MaterialList(
+                h.materialStatus, materialRepository.usedBytes(caseKey), LIMIT_BYTES, pending, items);
+    }
+
+    private static MaterialDto.MaterialItem item(HandoverMaterial f) {
+        return new MaterialDto.MaterialItem(f.getId().toString(), f.getFileName(), f.getFileFormat(),
+                f.getSizeBytes(), f.getOrigin(), seoul(f.getAddedAt()), f.getStatus(), f.getFailureCode(),
+                f.getOriginalDeletedAt() != null);
+    }
+
+    // DB에서 읽은 시각은 UTC라 응답에 쓰는 +09:00으로 바꾼다 (DEC-API-01)
+    private static OffsetDateTime seoul(OffsetDateTime time) {
+        return time.withOffsetSameInstant(ZoneOffset.ofHours(9));
+    }
 
     // API-021 자료 올리기
     public MaterialDto.UploadResponse upload(String token, String handoverId, UUID key,
@@ -97,16 +127,24 @@ public class MaterialService {
 
     // ---- 권한과 상태 ----
 
-    // 지금 쓰는 사람만: 직접 작성 전환 전에는 A·A', 전환 뒤에는 C. 권한이 끝난 사람에게는 건을 숨긴다
-    private Handover writer(long caseKey, Member m) {
+    // 지금 그 건에 참여하는 사람만. 없는 건, 종료된 건, 권한이 끝난 사람에게는 건을 숨긴다
+    private Handover participant(long caseKey, Member m) {
         Handover h = cases.findById(caseKey).orElse(null);
         if (h == null || !h.active(sessions.now()) || h.role(m) == null) throw new BusinessException(NOT_FOUND);
-        String role = h.role(m);
-        boolean writer = h.direct()
-                ? role.equals("supervisor")
-                : role.equals("predecessor") || role.equals("active_predecessor");
-        if (!writer) throw new BusinessException(FORBIDDEN);
         return h;
+    }
+
+    // 지금 쓰는 사람만: 직접 작성 전환 전에는 A·A', 전환 뒤에는 C
+    private Handover writer(long caseKey, Member m) {
+        Handover h = participant(caseKey, m);
+        String role = h.role(m);
+        if (h.direct() ? !role.equals("supervisor") : !writes(role)) throw new BusinessException(FORBIDDEN);
+        return h;
+    }
+
+    // A(퇴사하는 전임자) 또는 A'(재직 중 전임자)
+    private static boolean writes(String role) {
+        return role.equals("predecessor") || role.equals("active_predecessor");
     }
 
     private static void requireDrafting(Handover h) {
