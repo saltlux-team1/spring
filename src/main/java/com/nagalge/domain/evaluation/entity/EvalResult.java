@@ -55,4 +55,34 @@ public class EvalResult {
     public String result() { return result; }
     public Short score() { return score; }
     public BigDecimal costUsd() { return costUsd; }
+    public Long rawId() { return id; }
+    public String expectedAnswer() { return expectedAnswer; }
+    public String requiredFacts() { return requiredFacts; }
+    public String optionalFacts() { return optionalFacts; }
+    public String evidenceSpans() { return evidenceSpans; }
+    public String answer() { return answer; }
+    public String evidence() { return evidence; }
+    public String factJudgements() { return factJudgements; }
+
+    public boolean pending() {
+        return result.equals("pending");
+    }
+
+    /** 답·근거 위치·사실별 판정·점수를 저장한다 */
+    public void graded(String answer, String evidence, String factJudgements, int score, BigDecimal cost) {
+        this.answer = answer;
+        this.evidence = evidence;
+        this.factJudgements = factJudgements;
+        this.score = (short) score;
+        this.costUsd = cost;
+        this.result = "graded";
+    }
+
+    /** 문항 오류. 받은 데까지(답·근거 위치)는 남긴다 */
+    public void failed(String answer, String evidence, BigDecimal cost) {
+        this.answer = answer;
+        this.evidence = evidence;
+        this.costUsd = cost;
+        this.result = "error";
+    }
 }
