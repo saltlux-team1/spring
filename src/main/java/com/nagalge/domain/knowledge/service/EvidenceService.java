@@ -33,6 +33,7 @@ public class EvidenceService {
 
     /* 근거 찾기 */
     public EvidenceDto.Response findEvidence(EvidenceDto.Request request) {
+
         EvidenceDto.Scope scope = request.scope();
 
         // 1. 건 확인. 종료된 건은 행이 지워지므로 없으면 종료로 본다
@@ -62,6 +63,7 @@ public class EvidenceService {
         List<EvidenceDto.Candidate> candidates = hits.stream()
                 .map(this::toCandidate)
                 .toList();
+
         return new EvidenceDto.Response(candidates);
     }
 
@@ -73,10 +75,15 @@ public class EvidenceService {
     }
 
     private EvidenceDto.Candidate toCandidate(EvidenceHit hit) {
+
         return new EvidenceDto.Candidate(
-                String.valueOf(hit.getId()),
+                new EvidenceDto.EvidenceRef(EvidenceDto.EvidenceKind.chunk, String.valueOf(hit.getId())),
                 hit.getContent(),
-                hit.getLocation(),   // TODO handover_materials 생기면 "자료 이름 + 위치"로
+                new EvidenceDto.Source(
+                        EvidenceDto.SourceKind.material,
+                        hit.getFileName(),
+                        hit.getLocation(),
+                        hit.getFileDate()),
                 hit.getScore(),
                 hit.getDocId(),
                 hit.getStartChar(),

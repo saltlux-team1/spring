@@ -16,8 +16,13 @@ public interface EvidenceRepository extends JpaRepository<Chunk, Long> {
                    c.doc_id AS docId,
                    c.start_char AS startChar,
                    c.end_char AS endChar,
+                   m.file_name AS fileName,
+                   (m.file_dated_at AT TIME ZONE 'Asia/Seoul')::date AS fileDate,
                    1 - (c.embedding <=> CAST(:queryVector AS halfvec(3072))) AS score
               FROM chunks c
+              JOIN handover_materials m
+                ON m.handover_id = c.handover_id
+               AND m.id = c.material_id
              WHERE c.company_id  = :companyId
                AND c.handover_id = :handoverId
                AND c.embedding IS NOT NULL
@@ -37,6 +42,8 @@ public interface EvidenceRepository extends JpaRepository<Chunk, Long> {
         String getDocId();
         Integer getStartChar();
         Integer getEndChar();
+        String getFileName();
+        java.time.LocalDate getFileDate();
         Double getScore();
     }
 }

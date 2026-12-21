@@ -3,6 +3,7 @@ package com.nagalge.domain.knowledge.dto;
 import jakarta.validation.Valid;
 import jakarta.validation.constraints.*;
 
+import java.time.LocalDate;
 import java.util.List;
 
 public class EvidenceDto {
@@ -27,11 +28,34 @@ public class EvidenceDto {
         }
     }
 
+    /* 근거 종류. 지금은 chunk 만 돌려준다 (approved_item 은 승인본이 생긴 뒤) */
+    public enum EvidenceKind {
+        chunk, approved_item
+    }
+
+    /* 출처 종류. material = 자료, approved = 승인본 */
+    public enum SourceKind {
+        material, approved
+    }
+
+    public record EvidenceRef(
+            EvidenceKind kind,
+            String id         // chunk 면 chunks.id
+    ) {}
+
+    public record Source(
+            SourceKind kind,
+            String fileName,  // 자료 파일 이름 (handover_materials.file_name), 승인본이면 null
+            String location,  // 파일 안의 위치 (chunks.location), 승인본이면 null
+            LocalDate date    // 자료 날짜 (handover_materials.file_dated_at), 모르면 null
+    ) {}
+
     public record Candidate(
-            String evidence,  // 조각 ID (chunks.id)
+            EvidenceRef evidence,
             String text,      // 가린 본문 (chunks.content)
-            String source,    // 파일명·위치 (자료 이름 + chunks.location)
-            double score,      // 1 - 코사인 거리
+            Source source,
+            double score,     // 1 - 코사인 거리
+            // 검색 평가용 위치 (EVAL-001, Recall@5 등). 명세 예시에는 없는 추가 필드
             String docId,
             Integer startChar,
             Integer endChar
@@ -39,5 +63,3 @@ public class EvidenceDto {
 
     public record Response(List<Candidate> candidates) {}
 }
-
-
