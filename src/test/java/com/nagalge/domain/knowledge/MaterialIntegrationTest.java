@@ -14,6 +14,7 @@ import com.nagalge.domain.notification.entity.Notification;
 import com.nagalge.domain.notification.service.MailSender;
 import com.nagalge.domain.notification.service.NotificationService;
 
+import jakarta.servlet.MultipartConfigElement;
 import jakarta.servlet.http.Cookie;
 
 import org.hamcrest.Matchers;
@@ -46,6 +47,7 @@ import java.util.concurrent.TimeUnit;
 @AutoConfigureMockMvc
 class MaterialIntegrationTest {
     @Autowired MockMvc mvc;
+    @Autowired MultipartConfigElement multipartConfig;
     @Autowired ObjectMapper json;
     @Autowired AccountService accounts;
     @Autowired AccountRepository members;
@@ -251,6 +253,28 @@ class MaterialIntegrationTest {
                 .andExpect(jsonPath("$.results[3].outcome").value("accepted"))
                 .andExpect(jsonPath("$.results[4].reason").value("capacity_exceeded"))
                 .andExpect(jsonPath("$.usedBytes").value(1073741824));
+    }
+
+    @Test
+    void multipartLimitsLetServiceRejectOnlyTheOversizedFile() throws Exception {
+        long caseLimit = 1_073_741_824L;
+        assertEquals(-1, multipartConfig.getMaxFileSize());
+        assertTrue(multipartConfig.getMaxRequestSize() > caseLimit + 1 + 4096);
+
+        var oversized = new MockMultipartFile("files", "oversized.pdf", "application/pdf", new byte[]{1}) {
+            @Override
+            public long getSize() {
+                // 1GB를 디스크에 쓰지 않고 서비스가 받는 파일 크기 정보만 대체한다.
+                return caseLimit + 1;
+            }
+        };
+        upload(writer, UUID.randomUUID(), oversized, file("small.pdf", "ok"))
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$.results[0].outcome").value("rejected"))
+                .andExpect(jsonPath("$.results[0].reason").value("capacity_exceeded"))
+                .andExpect(jsonPath("$.results[1].outcome").value("accepted"))
+                .andExpect(jsonPath("$.usedBytes").value(2))
+                .andExpect(jsonPath("$.limitBytes").value(caseLimit));
     }
 
     // MockMvc는 Tomcat을 거치지 않으므로 Tomcat 제한(server.tomcat)은 실제 HTTP로 본다
