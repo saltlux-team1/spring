@@ -21,6 +21,7 @@ import org.springframework.boot.test.context.SpringBootTest;
 import org.springframework.boot.webmvc.test.autoconfigure.AutoConfigureMockMvc;
 import org.springframework.jdbc.core.JdbcTemplate;
 import org.springframework.mock.web.MockMultipartFile;
+import org.springframework.mock.web.MockPart;
 import org.springframework.test.context.bean.override.mockito.MockitoBean;
 import org.springframework.test.web.servlet.*;
 import org.springframework.test.web.servlet.request.MockMultipartHttpServletRequestBuilder;
@@ -90,12 +91,48 @@ class MaterialIntegrationTest {
         return new MockMultipartFile("files", name, "application/octet-stream", content.getBytes());
     }
 
+    // 바꿀 자료 ID는 쿼리가 아니라 multipart 본문으로 보낸다
+    private static MockPart replaces(String materialId) {
+        return new MockPart("replacesMaterialId", materialId.getBytes());
+    }
+
     private ResultActions upload(Cookie who, UUID key, MockMultipartFile... files) throws Exception {
-        MockMultipartHttpServletRequestBuilder req = multipart(path + "/materials");
+        return uploadTo(path, who, key, files);
+    }
+
+    private ResultActions uploadTo(String casePath, Cookie who, UUID key, MockMultipartFile... files) throws Exception {
+        MockMultipartHttpServletRequestBuilder req = multipart(casePath + "/materials");
         for (var f : files) req.file(f);
         return mvc.perform(req.cookie(who).header("Idempotency-Key", key));
     }
 
+    private record Case(String id, String path, Cookie writer) {}
+
+    // 같은 회사에 건을 하나 더 만들고 작성자로 가입한다
+    private Case newCase(String writerRole) throws Exception {
+        String body = """
+                {"questions":[{"sectionName":"업무","text":"절차","required":true}],
+                "writer":{"email":"x%s@example.org","role":"%s"},
+                "successor":{"email":"y%s@example.org"}}
+                """.formatted(suffix, writerRole, suffix);
+        String newId = field(mvc.perform(post(base + "/handovers").cookie(cookie).contentType("application/json")
+                        .content(body).header("Idempotency-Key", UUID.randomUUID()))
+                .andExpect(status().isCreated()), "/handover/id");
+        return new Case(newId, base + "/handovers/" + newId, signup(link("x" + suffix + "@example.org")));
+    }
+
+    private static ResultMatcher code(String businessCode) {
+        return jsonPath("$.businessCode").value(businessCode);
+    }
+
+    // 422 응답의 errors에 틀린 칸과 이유가 있는지 본다
+    private static void invalid(ResultActions result, String field, String reason) throws Exception {
+        result.andExpect(status().isUnprocessableContent())
+                .andExpect(code("VALIDATION_FAILED"))
+                .andExpect(jsonPath("$.errors.length()").value(1))
+                .andExpect(jsonPath("$.errors[0].field").value(field))
+                .andExpect(jsonPath("$.errors[0].reason").value(reason));
+    }
 
 
     @Test
@@ -116,11 +153,13 @@ class MaterialIntegrationTest {
         upload(writer, key, file("보고서.pdf", "a"), file(".env", "x"), file("run.exe", "b"),
                         file("보고서.pdf", "a"), file("사진.JPEG", "c"))
                 .andExpect(jsonPath("$.results[0].materialId").value(field(first, "/results/0/materialId")));
-        upload(writer, key, file("다른.pdf", "z")).andExpect(status().isConflict());
+        upload(writer, key, file("다른.pdf", "z"))
+                .andExpect(status().isConflict()).andExpect(code("IDEMPOTENCY_CONFLICT"));
         upload(writer, UUID.randomUUID(), file("보고서.pdf", "a"))
                 .andExpect(jsonPath("$.results[0].reason").value("duplicate"));
         // C는 전환 전에는 올릴 수 없다
-        upload(cookie, UUID.randomUUID(), file("c.pdf", "c")).andExpect(status().isForbidden());
+        upload(cookie, UUID.randomUUID(), file("c.pdf", "c"))
+                .andExpect(status().isForbidden()).andExpect(code("FORBIDDEN"));
         Cookie successor = signup(link("b" + suffix + "@example.org"));
         upload(successor, UUID.randomUUID(), file("s.pdf", "s")).andExpect(status().isForbidden());
         mvc.perform(multipart(base + "/handovers/999999999/materials").file(file("x.pdf", "x")).cookie(writer)
@@ -128,10 +167,11 @@ class MaterialIntegrationTest {
                 .andExpect(status().isNotFound());
         mvc.perform(multipart(path + "/materials").cookie(writer).header("Idempotency-Key", UUID.randomUUID()))
                 .andExpect(status().isUnprocessableContent());
-        // 직접 작성으로 바꾸면 C가 쓰고 A는 못 올린다
+        // 직접 작성으로 바꾸면 C가 쓰고, 권한이 끝난 A에게는 건을 숨긴다
         mvc.perform(post(path + "/direct-write").cookie(cookie).header("Idempotency-Key", UUID.randomUUID()))
                 .andExpect(status().isOk());
-        upload(writer, UUID.randomUUID(), file("w.pdf", "w")).andExpect(status().isForbidden());
+        upload(writer, UUID.randomUUID(), file("w.pdf", "w"))
+                .andExpect(status().isNotFound()).andExpect(code("NOT_FOUND"));
         upload(cookie, UUID.randomUUID(), file("c.pdf", "c")).andExpect(status().isOk())
                 .andExpect(jsonPath("$.results[0].outcome").value("accepted"));
     }
@@ -139,7 +179,7 @@ class MaterialIntegrationTest {
     @Test
     void replaceFailedMaterial() throws Exception {
         String material = field(upload(writer, UUID.randomUUID(), file("a.docx", "hello")), "/results/0/materialId");
-        var replace = multipart(path + "/materials").file(file("a2.docx", "fixed")).param("replacesMaterialId", material);
+        var replace = multipart(path + "/materials").file(file("a2.docx", "fixed")).part(replaces(material));
         // 실패한 자료만 바꿀 수 있다
         mvc.perform(replace.cookie(writer).header("Idempotency-Key", UUID.randomUUID()))
                 .andExpect(jsonPath("$.businessCode").value("NOT_RETRYABLE"));
@@ -147,7 +187,7 @@ class MaterialIntegrationTest {
                 Long.valueOf(material));
         jdbc.update("update handovers set material_status = 'failed' where id = ?", Long.valueOf(id));
         String added = field(mvc.perform(multipart(path + "/materials").file(file("a2.docx", "fixed"))
-                        .param("replacesMaterialId", material).cookie(writer).header("Idempotency-Key", UUID.randomUUID()))
+                        .part(replaces(material)).cookie(writer).header("Idempotency-Key", UUID.randomUUID()))
                 .andExpect(status().isOk())
                 .andExpect(jsonPath("$.results[0].outcome").value("accepted"))
                 .andExpect(jsonPath("$.usedBytes").value(10)), "/results/0/materialId");
@@ -157,7 +197,7 @@ class MaterialIntegrationTest {
                 "select material_status from handovers where id = ?", String.class, Long.valueOf(id)));
         // 파일 두 개와 함께 바꿀 대상을 주면 안 된다
         mvc.perform(multipart(path + "/materials").file(file("b.pdf", "b")).file(file("c.pdf", "c"))
-                        .param("replacesMaterialId", material).cookie(writer).header("Idempotency-Key", UUID.randomUUID()))
+                        .part(replaces(material)).cookie(writer).header("Idempotency-Key", UUID.randomUUID()))
                 .andExpect(status().isUnprocessableContent());
         // 1GB를 넘으면 받지 않는다
         jdbc.update("update handovers set material_total_bytes = 1073741824 where id = ?", Long.valueOf(id));
@@ -166,9 +206,111 @@ class MaterialIntegrationTest {
     }
 
     @Test
-    void approvalPendingBlocksWriting() throws Exception {
+    void rejectsByRequestSizeBeforeReading() throws Exception {
+        UUID key = UUID.randomUUID();
+        upload(writer, key, file("a.pdf", "a")).andExpect(status().isOk());
+        // 남은 용량이 10바이트인데 요청이 2MB면 본문을 받기 전에 거절한다
+        jdbc.update("update handovers set material_total_bytes = 1073741814 where id = ?", Long.valueOf(id));
+        mvc.perform(multipart(path + "/materials").file(file("big.pdf", "b"))
+                        .with(r -> { r.setContent(new byte[2 * 1024 * 1024]); return r; })
+                        .cookie(writer).header("Idempotency-Key", UUID.randomUUID()))
+                .andExpect(status().isUnprocessableContent())
+                .andExpect(jsonPath("$.businessCode").value("VALIDATION_FAILED"))
+                .andExpect(jsonPath("$.errors[0].field").value("files"))
+                .andExpect(jsonPath("$.errors[0].reason").value("capacity_exceeded"));
+        // 같은 키로 다시 보낸 요청은 크기와 상관없이 첫 응답을 돌려준다
+        mvc.perform(multipart(path + "/materials").file(file("a.pdf", "a"))
+                        .with(r -> { r.setContent(new byte[2 * 1024 * 1024]); return r; })
+                        .cookie(writer).header("Idempotency-Key", key))
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$.results[0].outcome").value("accepted"));
+        // 남은 용량 안이면 그대로 받는다
+        upload(writer, UUID.randomUUID(), file("b.pdf", "b")).andExpect(status().isOk())
+                .andExpect(jsonPath("$.results[0].outcome").value("accepted"));
+    }
+
+    @Test
+    void onlyDraftingAcceptsFiles() throws Exception {
         cases.review(owner, id, "approval_pending");
         upload(writer, UUID.randomUUID(), file("a.pdf", "a"))
-                .andExpect(jsonPath("$.businessCode").value("APPROVAL_PENDING"));
+                .andExpect(status().isConflict()).andExpect(code("APPROVAL_PENDING"));
+        cases.review(owner, id, "approved");
+        upload(writer, UUID.randomUUID(), file("a.pdf", "a"))
+                .andExpect(status().isConflict()).andExpect(code("HANDOVER_NOT_DRAFTING"));
+    }
+
+    @Test
+    void requiresLogin() throws Exception {
+        mvc.perform(multipart(path + "/materials").file(file("a.pdf", "a"))
+                        .header("Idempotency-Key", UUID.randomUUID()))
+                .andExpect(status().isUnauthorized()).andExpect(code("UNAUTHENTICATED"));
+    }
+
+    @Test
+    void invalidInputTellsFieldAndReason() throws Exception {
+        invalid(mvc.perform(multipart(path + "/materials").file(file("a.pdf", "a")).cookie(writer)),
+                "Idempotency-Key", "required");
+        invalid(mvc.perform(multipart(path + "/materials").file(file("a.pdf", "a")).cookie(writer)
+                .header("Idempotency-Key", "abc")), "Idempotency-Key", "invalid_format");
+        invalid(upload(writer, UUID.randomUUID()), "files", "required");
+        invalid(mvc.perform(multipart(path + "/materials").file(file("b.pdf", "b")).file(file("c.pdf", "c"))
+                .part(replaces("1")).cookie(writer)
+                .header("Idempotency-Key", UUID.randomUUID())), "files", "invalid_length");
+        // 경로의 ID와 달리 본문의 ID는 형식이 틀리면 422다
+        invalid(mvc.perform(multipart(path + "/materials").file(file("b.pdf", "b"))
+                .part(replaces("abc")).cookie(writer)
+                .header("Idempotency-Key", UUID.randomUUID())), "replacesMaterialId", "invalid_format");
+    }
+
+    @Test
+    void docsShowReplacesMaterialIdInBody() throws Exception {
+        String post = "$.paths['/api/v1/handovers/{handoverId}/materials'].post";
+        String form = post + ".requestBody.content['multipart/form-data'].schema.properties";
+        mvc.perform(get("/v3/api-docs")).andExpect(status().isOk())
+                .andExpect(jsonPath(form + ".files.type").value("array"))
+                .andExpect(jsonPath(form + ".replacesMaterialId.type").value("string"))
+                .andExpect(jsonPath(post + ".parameters[?(@.name == 'replacesMaterialId')]").isEmpty());
+    }
+
+    @Test
+    void hidesWhatWriterCannotSee() throws Exception {
+        for (String wrong : List.of("abc", "0", "99999999999999999999"))
+            uploadTo(base + "/handovers/" + wrong, writer, UUID.randomUUID(), file("a.pdf", "a"))
+                    .andExpect(status().isNotFound()).andExpect(code("NOT_FOUND"));
+        // 같은 회사라도 다른 건에는 올릴 수 없고, 다른 건의 자료를 바꿀 수도 없다
+        Case other = newCase("active_predecessor");
+        uploadTo(other.path(), writer, UUID.randomUUID(), file("a.pdf", "a"))
+                .andExpect(status().isNotFound()).andExpect(code("NOT_FOUND"));
+        String material = field(uploadTo(other.path(), other.writer(), UUID.randomUUID(), file("a.pdf", "a"))
+                .andExpect(status().isOk()), "/results/0/materialId");
+        for (String target : List.of(material, "999999999"))
+            mvc.perform(multipart(path + "/materials").file(file("b.pdf", "b"))
+                            .part(replaces(target)).cookie(writer)
+                            .header("Idempotency-Key", UUID.randomUUID()))
+                    .andExpect(status().isNotFound()).andExpect(code("NOT_FOUND"));
+    }
+
+    @Test
+    void replayChecksCurrentAccess() throws Exception {
+        // 재직 중 전임자(A')는 직접 작성으로 바뀌면 건 권한만 끝나고 회사 계정은 남는다
+        Case other = newCase("active_predecessor");
+        UUID key = UUID.randomUUID();
+        String material = field(uploadTo(other.path(), other.writer(), key, file("a.pdf", "a"))
+                .andExpect(status().isOk()), "/results/0/materialId");
+        // 권한은 그대로이고 상태만 바뀌었으면 첫 응답을 돌려준다
+        cases.review(owner, other.id(), "approval_pending");
+        uploadTo(other.path(), other.writer(), key, file("a.pdf", "a"))
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$.results[0].materialId").value(material));
+        cases.review(owner, other.id(), "drafting");
+        mvc.perform(post(other.path() + "/direct-write").cookie(cookie).header("Idempotency-Key", UUID.randomUUID()))
+                .andExpect(status().isOk());
+        uploadTo(other.path(), other.writer(), key, file("a.pdf", "a"))
+                .andExpect(status().isNotFound()).andExpect(code("NOT_FOUND"));
+        // 요청 크기를 먼저 보는 단계(MaterialSizeGuard)에서도 막는다
+        mvc.perform(multipart(other.path() + "/materials").file(file("a.pdf", "a"))
+                        .with(r -> { r.setContent(new byte[1024]); return r; })
+                        .cookie(other.writer()).header("Idempotency-Key", key))
+                .andExpect(status().isNotFound()).andExpect(code("NOT_FOUND"));
     }
 }
