@@ -53,4 +53,6 @@ public class EvalResult {
     public String searchMode() { return searchMode; }
     public String question() { return question; }
     public String result() { return result; }
+    public Short score() { return score; }
+    public BigDecimal costUsd() { return costUsd; }
 }
