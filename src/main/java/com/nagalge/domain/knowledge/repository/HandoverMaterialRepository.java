@@ -6,11 +6,16 @@ import org.springframework.data.jpa.repository.Modifying;
 import org.springframework.data.jpa.repository.Query;
 import org.springframework.data.repository.query.Param;
 
+import java.util.List;
+
 public interface HandoverMaterialRepository extends JpaRepository<HandoverMaterial, Long> {
     @Query("select coalesce(sum(m.sizeBytes), 0) from HandoverMaterial m where m.handoverId = :handoverId")
     long sumSizeBytes(@Param("handoverId") Long handoverId);
 
     HandoverMaterial findByIdAndHandoverId(Long id, Long handoverId);
+
+    // 올린 순서대로
+    List<HandoverMaterial> findByHandoverIdOrderById(Long handoverId);
 
     boolean existsByHandoverIdAndFileNameAndContentHash(Long handoverId, String fileName, String contentHash);
 
