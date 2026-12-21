@@ -17,4 +17,14 @@ public interface GoldenQuestionRepository extends JpaRepository<GoldenQuestion, 
     List<GoldenQuestion> findByPurposeOrderByIdAsc(String purpose);
 
     long countByPurpose(String purpose);
+
+    // API-055: 평가 문항을 복사하는 동안 골든셋 전체 교체(share row exclusive)를 막는다. 읽기는 막지 않는다
+    @Modifying
+    @Query(value = "lock table golden_questions in share mode", nativeQuery = true)
+    void lockForCopy();
+
+    // 사실 등록이 끝난 문항 = 필수 사실이 있는 문항
+    long countByPurposeAndRequiredFactsIsNotNull(String purpose);
+
+    List<GoldenQuestion> findByPurposeAndRequiredFactsIsNotNullOrderByIdAsc(String purpose);
 }

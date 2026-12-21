@@ -1,0 +1,36 @@
+package com.nagalge.domain.evaluation.controller;
+
+import com.nagalge.domain.evaluation.dto.EvalRunDto.RunResponse;
+import com.nagalge.domain.evaluation.dto.EvalRunDto.StartRequest;
+import com.nagalge.domain.evaluation.service.EvalRunService;
+
+import io.swagger.v3.oas.annotations.Operation;
+import io.swagger.v3.oas.annotations.tags.Tag;
+import jakarta.validation.Valid;
+
+import org.springframework.http.HttpStatus;
+import org.springframework.security.core.annotation.AuthenticationPrincipal;
+import org.springframework.web.bind.annotation.*;
+
+import java.util.UUID;
+
+@RestController
+@RequestMapping("/api/v1/admin/eval-runs")
+@Tag(name = "평가")
+public class EvalRunController {
+    private final EvalRunService evalRuns;
+
+    public EvalRunController(EvalRunService evalRuns) {
+        this.evalRuns = evalRuns;
+    }
+
+    @PostMapping
+    @Operation(operationId = "startEvalRun", summary = "평가 실행")
+    @ResponseStatus(HttpStatus.ACCEPTED)
+    public RunResponse start(
+            @AuthenticationPrincipal String token,
+            @RequestHeader("Idempotency-Key") UUID key,
+            @Valid @RequestBody StartRequest body) {
+        return evalRuns.start(token, key, body);
+    }
+}
