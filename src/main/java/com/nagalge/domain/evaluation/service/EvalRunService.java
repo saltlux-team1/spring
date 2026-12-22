@@ -80,4 +80,31 @@ public class EvalRunService {
         results.saveAll(rows);
         return new RunResponse(Run.of(run, rows));
     }
+
+    /**
+     * API-056 LangSmith 기록 다시 시도. 접수(record_retry_pending)만 저장하고 202 를 준다.
+     * 실제 기록은 JOB-11 이 같은 외부 기록 UUID·같은 결과로 한다. 답 생성·채점은 다시 하지 않는다
+     */
+    public RecordRetryResponse retryRecord(String token, String runId, UUID key) {
+        Member m = sessions.current(token);
+        m.require("super_admin");
+        long id = Sessions.parseId(runId);
+        return sessions.once(m, "eval-record-retry", key, new RecordRetryRequest(runId), RecordRetryResponse.class,
+                () -> acceptRecordRetry(id, key));
+    }
+
+    private RecordRetryResponse acceptRecordRetry(long id, UUID key) {
+        EvalRun run = runs.lockById(id);
+        if (run == null) throw new BusinessException(NOT_FOUND);
+        // 이미 기록이 끝났으면 다시 기록하지 않고 기존 결과를 준다
+        if (run.status().equals("completed")) {
+            return new RecordRetryResponse(Run.of(run, results.findByRunIdOrderByIdAsc(id)), "already_done");
+        }
+        // 모든 문항을 처리했고 LangSmith 기록만 실패한 실행만 (JOB-10 은 그때만 record_failed 로 끝낸다)
+        if (!run.status().equals("record_failed")) throw new BusinessException(NOT_RETRYABLE);
+        // 요청 기록(24시간)이 지난 뒤 같은 키로 다시 오면 새로 접수하지 않고 지금 상태를 준다.
+        // JOB-11 이 처리 중이면 접수를 하나로 둔다 (acceptRecordRetry)
+        if (!run.recordRetryAcceptedWith(key)) run.acceptRecordRetry(key);
+        return new RecordRetryResponse(Run.of(run, results.findByRunIdOrderByIdAsc(id)), null);
+    }
 }
