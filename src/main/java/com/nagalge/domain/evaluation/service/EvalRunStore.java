@@ -17,7 +17,7 @@ import java.util.List;
 import java.util.UUID;
 
 /**
- * JOB-10 의 DB 쓰기. 메서드마다 짧은 트랜잭션이고, AI 서버 호출은 이 밖에서 한다.
+ * JOB-10·JOB-11 의 DB 쓰기. 메서드마다 짧은 트랜잭션이고, AI 서버 호출은 이 밖에서 한다.
  * 쓰기 전에 실행 행을 잠그고 실행권(lease)이 아직 내 것인지 확인한다. 아니면 {@link LeaseLost}.
  */
 @Service
@@ -50,6 +50,16 @@ public class EvalRunStore {
         UUID lease = UUID.randomUUID();
         var now = sessions.now();
         Long runId = runs.claim(lease, now, now.plus(leaseTime));
+        if (runId == null) return null;
+        EvalRun run = runs.findById(runId).orElseThrow();
+        return new Claim(runId, lease, runs.companyOf(run.handoverId()), run.handoverId());
+    }
+
+    /** JOB-11: 접수된 기록 재시도 하나를 잡는다. 없으면 null */
+    public Claim claimRecordRetry(Duration leaseTime) {
+        UUID lease = UUID.randomUUID();
+        var now = sessions.now();
+        Long runId = runs.claimRecordRetry(lease, now, now.plus(leaseTime));
         if (runId == null) return null;
         EvalRun run = runs.findById(runId).orElseThrow();
         return new Claim(runId, lease, runs.companyOf(run.handoverId()), run.handoverId());
@@ -101,6 +111,26 @@ public class EvalRunStore {
 
     public void recordFailed(Claim c, Duration leaseTime, String code) {
         hold(c, leaseTime).recordFailed(code, sessions.now());
+    }
+
+    private EvalRun holdRecordRetry(Claim c, Duration leaseTime) {
+        EvalRun run = runs.lockById(c.runId());
+        if (run == null || !run.heldForRecordBy(c.lease())) throw new LeaseLost(c.runId());
+        run.renew(sessions.now().plus(leaseTime));
+        return run;
+    }
+
+    /** JOB-11: 실행권을 늘리고 처음 기록 때 저장한 외부 기록 UUID 를 준다 */
+    public UUID retryRecordId(Claim c, Duration leaseTime) {
+        return holdRecordRetry(c, leaseTime).recordId();
+    }
+
+    public void recordRetried(Claim c, Duration leaseTime, String url) {
+        holdRecordRetry(c, leaseTime).recordRetried(url);
+    }
+
+    public void recordRetryFailed(Claim c, Duration leaseTime, String code) {
+        holdRecordRetry(c, leaseTime).recordRetryFailed(code);
     }
 
     @Transactional(readOnly = true)
