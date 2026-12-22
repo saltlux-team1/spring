@@ -4,7 +4,7 @@ import com.nagalge.domain.evaluation.dto.EvalAiDto.*;
 
 /**
  * JOB-10 이 부르는 AI 서버 API. 실패하면 {@link EvalAiException} 을 던진다.
- * 구현은 빈 하나씩 둔다. 연결 전인 IAPI-007·010 은 NotConnected* 구현이 들어 있다.
+ * 구현은 빈 하나씩 둔다. 연결 전인 IAPI-007 은 NotConnected* 구현이 들어 있다.
  */
 public final class EvalAiClients {
     private EvalAiClients() {}

@@ -9,7 +9,7 @@ import java.util.UUID;
 
 /**
  * JOB-10 이 AI 서버에 보내고 받는 값.
- * IAPI-009 는 ai 저장소 계약 그대로, IAPI-007·010 은 계약이 정해지기 전이라 JOB-10 이 쓰는 모양만 정해 둔다
+ * IAPI-009·010 은 ai 저장소 계약 그대로, IAPI-007 은 계약이 정해지기 전이라 JOB-10 이 쓰는 모양만 정해 둔다
  * (루트 EVAL_PENDING_INTEGRATIONS.md 참고).
  */
 public class EvalAiDto {

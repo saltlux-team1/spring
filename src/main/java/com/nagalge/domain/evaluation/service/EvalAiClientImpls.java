@@ -4,7 +4,7 @@ import com.nagalge.domain.evaluation.dto.EvalAiDto.*;
 import com.nagalge.domain.evaluation.service.EvalAiClients.*;
 import org.springframework.stereotype.Component;
 
-/** JOB-10 이 쓰는 AI 서버 API 구현 */
+/** JOB-10·JOB-11 이 쓰는 AI 서버 API 구현 */
 public final class EvalAiClientImpls {
     private EvalAiClientImpls() {}
 
@@ -38,13 +38,24 @@ public final class EvalAiClientImpls {
     }
 
     /**
-     * IAPI-010 미연결. LangSmith 평가 기록 API 가 생기면 AiServerHttp 로 부르는 구현으로 바꾼다.
-     * TODO(IAPI-010 연결) EVAL_PENDING_INTEGRATIONS.md
+     * IAPI-010 POST /internal/v1/eval-records (ai 저장소 eval/feat/langsmith_record).
+     * 같은 recordId 로 다시 불러도 AI 서버가 같은 LangSmith 기록의 주소를 돌려준다 (JOB-11·API-056).
      */
     @Component
-    public static class NotConnectedRecording implements Recording {
+    public static class HttpRecording implements Recording {
+        private final AiServerHttp http;
+
+        public HttpRecording(AiServerHttp http) {
+            this.http = http;
+        }
+
         public Recorded record(Call call, RecordRequest request) {
-            throw EvalAiException.notConnected("IAPI-010");
+            Recorded recorded = http.post("/internal/v1/eval-records", call, request, Recorded.class);
+            // 완료 상태에는 LangSmith 주소가 꼭 있어야 한다 (eval_runs_completed_url)
+            if (recorded.url() == null || recorded.url().isBlank()) {
+                throw new EvalAiException("AI_OUTPUT_INVALID", false, true, "기록 응답에 주소 없음");
+            }
+            return recorded;
         }
     }
 }
