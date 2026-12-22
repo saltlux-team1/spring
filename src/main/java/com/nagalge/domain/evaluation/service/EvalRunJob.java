@@ -2,7 +2,6 @@ package com.nagalge.domain.evaluation.service;
 
 import com.nagalge.domain.evaluation.dto.EvalAiDto.*;
 import com.nagalge.domain.evaluation.entity.EvalResult;
-import com.nagalge.domain.evaluation.entity.EvalRun;
 import com.nagalge.domain.evaluation.service.EvalAiClients.*;
 import com.nagalge.domain.evaluation.service.EvalRunStore.Claim;
 import com.nagalge.domain.evaluation.service.EvalRunStore.LeaseLost;
@@ -14,7 +13,6 @@ import org.springframework.stereotype.Component;
 import tools.jackson.core.type.TypeReference;
 import tools.jackson.databind.ObjectMapper;
 
-import java.math.BigDecimal;
 import java.time.Duration;
 import java.util.*;
 
@@ -31,20 +29,19 @@ import java.util.*;
 public class EvalRunJob {
     private static final Logger log = LoggerFactory.getLogger(EvalRunJob.class);
     private static final TypeReference<List<String>> STRINGS = new TypeReference<>() {};
-    private static final TypeReference<List<Span>> SPANS = new TypeReference<>() {};
-    private static final TypeReference<List<FactJudgement>> JUDGEMENTS = new TypeReference<>() {};
 
     private final EvalRunStore store;
     private final BetabotAnswers answers;
     private final Grading grading;
     private final Recording recording;
+    private final EvalRecords records;
     private final ObjectMapper json;
     private final Duration lease;
     private final int answerAttempts;
     private final long answerRetryWaitMs;
 
     public EvalRunJob(EvalRunStore store, BetabotAnswers answers, Grading grading, Recording recording,
-                      ObjectMapper json,
+                      EvalRecords records, ObjectMapper json,
                       @Value("${nagalge.eval.lease-seconds:300}") long leaseSeconds,
                       @Value("${nagalge.eval.answer-attempts:2}") int answerAttempts,
                       @Value("${nagalge.eval.answer-retry-wait-ms:1000}") long answerRetryWaitMs) {
@@ -52,6 +49,7 @@ public class EvalRunJob {
         this.answers = answers;
         this.grading = grading;
         this.recording = recording;
+        this.records = records;
         this.json = json;
         this.lease = Duration.ofSeconds(leaseSeconds);
         this.answerAttempts = Math.max(1, answerAttempts);
@@ -149,10 +147,7 @@ public class EvalRunJob {
 
     private void record(Claim claim, Scope scope) {
         UUID recordId = store.recordId(claim, lease);
-        EvalRun run = store.run(claim.runId());
-        List<EvalResult> rows = store.rows(claim.runId());
-        RecordRequest request = new RecordRequest(scope, run.id(), recordId, run.purpose(), run.searchMode(),
-                run.startedAt(), summaries(run, rows), rows.stream().map(this::item).toList());
+        RecordRequest request = records.request(scope, store.run(claim.runId()), recordId, store.rows(claim.runId()));
         Call call = new Call(scope, runScope(claim), UUID.randomUUID().toString());
         try {
             Recorded recorded = recording.record(call, request);
@@ -163,34 +158,8 @@ public class EvalRunJob {
         }
     }
 
-    /** 검색 방식별 집계. 정확도 = 채점한 문항 점수 평균 ÷ 5, 검색 지표는 채점한 문항만으로 */
-    List<ModeSummary> summaries(EvalRun run, List<EvalResult> rows) {
-        List<String> modes = run.searchMode().equals("compare") ? List.of("graph", "vector") : List.of("graph");
-        List<ModeSummary> out = new ArrayList<>();
-        for (String mode : modes) {
-            List<EvalResult> mine = rows.stream().filter(r -> r.searchMode().equals(mode)).toList();
-            List<EvalResult> graded = mine.stream().filter(r -> r.result().equals("graded")).toList();
-            OptionalDouble avg = graded.stream().mapToInt(r -> r.score().intValue()).average();
-            var metrics = RetrievalMetrics.average(graded.stream()
-                    .map(r -> RetrievalMetrics.of(read(r.evidence(), SPANS, List.of()),
-                            read(r.evidenceSpans(), SPANS, null)))
-                    .toList());
-            out.add(new ModeSummary(mode, avg.isPresent() ? avg.getAsDouble() / 5 : null,
-                    metrics.recallAt5(), metrics.precisionAt5(), metrics.mrr(), graded.size(),
-                    (int) mine.stream().filter(r -> r.result().equals("error")).count(),
-                    mine.stream().map(EvalResult::costUsd).reduce(BigDecimal.ZERO, BigDecimal::add)));
-        }
-        return out;
-    }
-
-    private RecordItem item(EvalResult r) {
-        return new RecordItem(r.id(), r.searchMode(), r.question(), r.expectedAnswer(), r.answer(), r.result(),
-                r.score() == null ? null : r.score().intValue(), read(r.factJudgements(), JUDGEMENTS, List.of()),
-                read(r.evidenceSpans(), SPANS, List.of()), read(r.evidence(), SPANS, List.of()));
-    }
-
     // TODO(X-Run-Scope) 서명 방식이 정해지면 백엔드가 발급한 토큰으로 바꾼다 (EVAL_PENDING_INTEGRATIONS.md)
-    private static String runScope(Claim claim) {
+    static String runScope(Claim claim) {
         return "eval-run:" + claim.runId();
     }
 

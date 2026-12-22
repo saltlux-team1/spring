@@ -22,9 +22,10 @@ public class EvalRun {
     private String langsmithUrl;
     private UUID langsmithRecordId;
     private UUID requestKey;
-    // JOB-10 작업자가 실행권을 잡을 때 쓴다
+    // JOB-10·JOB-11 작업자가 실행권을 잡을 때 쓴다
     private UUID leaseToken;
     private OffsetDateTime leaseExpiresAt;
+    // API-056 이 기록 재시도를 접수함. JOB-11 이 처리하면 false
     private boolean recordRetryPending;
     private Long startedBy;
     private OffsetDateTime startedAt;
@@ -55,10 +56,16 @@ public class EvalRun {
     public OffsetDateTime finishedAt() { return finishedAt; }
     public UUID langsmithRecordId() { return langsmithRecordId; }
     public UUID leaseToken() { return leaseToken; }
+    public boolean recordRetryPending() { return recordRetryPending; }
 
     /** JOB-10 이 실행권을 잡고 있는지 */
     public boolean heldBy(UUID lease) {
         return status.equals("running") && lease.equals(leaseToken);
+    }
+
+    /** JOB-11 이 기록 재시도 실행권을 잡고 있는지 */
+    public boolean heldForRecordBy(UUID lease) {
+        return status.equals("record_failed") && recordRetryPending && lease.equals(leaseToken);
     }
 
     public void renew(OffsetDateTime until) {
@@ -79,6 +86,29 @@ public class EvalRun {
     /** 채점은 끝났고 LangSmith 기록만 실패. API-056(JOB-11)으로 다시 기록한다 */
     public void recordFailed(String code, OffsetDateTime now) {
         finish("record_failed", code, now);
+    }
+
+    /**
+     * JOB-11 기록 재시도 성공. 평가 결과·종료 시각은 그대로 두고 상태와 주소만 바꾼다
+     * (채점을 다시 하지 않았으므로 finished_at 은 처음 끝낸 시각이다)
+     */
+    public void recordRetried(String url) {
+        status = "completed";
+        failureCode = null;
+        langsmithUrl = url;
+        endRecordRetry();
+    }
+
+    /** JOB-11 기록 재시도도 실패. record_failed 를 유지하고 실패 코드만 바꾼다. API-056 으로 다시 접수할 수 있다 */
+    public void recordRetryFailed(String code) {
+        failureCode = code;
+        endRecordRetry();
+    }
+
+    private void endRecordRetry() {
+        recordRetryPending = false;
+        leaseToken = null;
+        leaseExpiresAt = null;
     }
 
     /** 전체 진행 불가 (인증·설정·미연결) */

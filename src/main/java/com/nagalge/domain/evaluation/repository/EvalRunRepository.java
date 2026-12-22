@@ -39,6 +39,17 @@ public interface EvalRunRepository extends JpaRepository<EvalRun, Long> {
             """, nativeQuery = true)
     Long claim(UUID lease, OffsetDateTime now, OffsetDateTime until);
 
+    // JOB-11: API-056 이 접수한 기록 실패 실행 중 실행권이 없거나 만료된 것 하나에 실행권을 건다
+    @Query(value = """
+            update eval_runs set lease_token = :lease, lease_expires_at = :until
+            where id = (select id from eval_runs
+                        where status = 'record_failed' and record_retry_pending
+                          and (lease_expires_at is null or lease_expires_at < :now)
+                        order by id limit 1 for update skip locked)
+            returning id
+            """, nativeQuery = true)
+    Long claimRecordRetry(UUID lease, OffsetDateTime now, OffsetDateTime until);
+
     @Lock(LockModeType.PESSIMISTIC_WRITE)
     @Query("select r from EvalRun r where r.id = :id")
     EvalRun lockById(Long id);
