@@ -11,10 +11,13 @@ import org.springframework.dao.DataAccessException;
 import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Transactional;
 
+import java.io.UncheckedIOException;
 import java.util.List;
+import java.util.Map;
+import java.util.function.Function;
 import java.util.stream.Collectors;
 
-/* 근거 찾기 (IAPI-012). 현재는 '벡터 검색만' 구현했다. */
+/* 근거 찾기 (IAPI-012). BM25 로만 검색한다. */
 /* TODO 지식 그래프 설계 후: 베타봇은 승인 리비전 노드가 가리키는 조각만 검색해야 한다. (KG-002).
     지금은 같은 건의 모든 조각을 검색하므로, 실제 베타봇 공개 전 범위 제한이 필요.
 * */
@@ -24,11 +27,14 @@ public class EvidenceService {
 
     private final EvidenceRepository evidenceRepository;
     private final HandoverRepository handoverRepository;
+    private final Bm25Index bm25Index;
 
     public EvidenceService(EvidenceRepository evidenceRepository,
-                           HandoverRepository handoverRepository) {
+                           HandoverRepository handoverRepository,
+                           Bm25Index bm25Index) {
         this.evidenceRepository = evidenceRepository;
         this.handoverRepository = handoverRepository;
+        this.bm25Index = bm25Index;
     }
 
     /* 근거 찾기 */
@@ -47,24 +53,40 @@ public class EvidenceService {
             throw new BusinessException(ErrorCode.GRAPH_SCOPE_MISMATCH);
         }
 
-        // 3. 벡터 검색
-        List<EvidenceHit> hits;
+        // 3. 검색
+        Long companyId = Long.valueOf(scope.companyId());
+        Long handoverId = Long.valueOf(scope.handoverId());
         try {
-            hits = evidenceRepository.searchByVector(
-                    Long.valueOf(scope.companyId()),
-                    Long.valueOf(scope.handoverId()),
-                    toVectorLiteral(request.queryVector()),
-                    request.limitOrDefault());
-        } catch (DataAccessException e) {
+            return new EvidenceDto.Response(searchByBm25(companyId, handoverId, request));
+        } catch (DataAccessException | UncheckedIOException e) {
             throw new BusinessException(ErrorCode.EVIDENCE_STORE_UNAVAILABLE);
         }
+    }
 
-        // 4. 응답 변환
-        List<EvidenceDto.Candidate> candidates = hits.stream()
-                .map(this::toCandidate)
+    private List<EvidenceDto.Candidate> searchByBm25(Long companyId, Long handoverId, EvidenceDto.Request request) {
+        List<Bm25Index.Hit> hits = bm25Index.search(companyId, handoverId, request.queryText(), request.limitOrDefault());
+        if (hits.isEmpty()) {
+            return List.of();
+        }
+
+        // 본문은 항상 DB 에서 읽는다. 지워졌거나 이 건이 아닌 조각은 여기서 빠진다
+        Map<Long, ChunkRow> chunks = evidenceRepository
+                .findChunks(companyId, handoverId, hits.stream().map(Bm25Index.Hit::chunkId).toList())
+                .stream()
+                .collect(Collectors.toMap(ChunkRow::getId, Function.identity()));
+        return hits.stream()
+                .filter(hit -> chunks.containsKey(hit.chunkId()))
+                .map(hit -> toCandidate(chunks.get(hit.chunkId()), hit.score()))
                 .toList();
+    }
 
-        return new EvidenceDto.Response(candidates);
+    /* 지금은 쓰지 않는다. BM25 와 같이 쓸 수도 있어 남겨 둔다 */
+    List<EvidenceDto.Candidate> searchByVector(Long companyId, Long handoverId, EvidenceDto.Request request) {
+        return evidenceRepository
+                .searchByVector(companyId, handoverId, toVectorLiteral(request.queryVector()), request.limitOrDefault())
+                .stream()
+                .map(hit -> toCandidate(hit, hit.getScore()))
+                .toList();
     }
 
     // pgvector 텍스트 형식 "[0.1,0.2,...]"
@@ -74,7 +96,7 @@ public class EvidenceService {
                 .collect(Collectors.joining(",", "[", "]"));
     }
 
-    private EvidenceDto.Candidate toCandidate(EvidenceHit hit) {
+    private EvidenceDto.Candidate toCandidate(ChunkRow hit, double score) {
 
         return new EvidenceDto.Candidate(
                 new EvidenceDto.EvidenceRef(EvidenceDto.EvidenceKind.chunk, String.valueOf(hit.getId())),
@@ -84,7 +106,7 @@ public class EvidenceService {
                         hit.getFileName(),
                         hit.getLocation(),
                         hit.getFileDate()),
-                hit.getScore(),
+                score,
                 hit.getDocId(),
                 hit.getStartChar(),
                 hit.getEndChar());

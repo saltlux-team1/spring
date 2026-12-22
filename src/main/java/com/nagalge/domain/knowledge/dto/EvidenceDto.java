@@ -54,7 +54,7 @@ public class EvidenceDto {
             EvidenceRef evidence,
             String text,      // 가린 본문 (chunks.content)
             Source source,
-            double score,     // 1 - 코사인 거리
+            double score,     // BM25 점수. 높을수록 관련 있고 상한은 없다
             // 검색 평가용 위치 (EVAL-001, Recall@5 등). 명세 예시에는 없는 추가 필드
             String docId,
             Integer startChar,
