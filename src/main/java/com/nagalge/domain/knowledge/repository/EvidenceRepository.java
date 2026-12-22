@@ -5,6 +5,7 @@ import org.springframework.data.jpa.repository.JpaRepository;
 import org.springframework.data.jpa.repository.Query;
 import org.springframework.data.repository.query.Param;
 
+import java.util.Collection;
 import java.util.List;
 
 public interface EvidenceRepository extends JpaRepository<Chunk, Long> {
@@ -34,8 +35,43 @@ public interface EvidenceRepository extends JpaRepository<Chunk, Long> {
                                      @Param("queryVector") String queryVector,
                                      @Param("limit") int limit);
 
+    /* BM25 로 찾은 조각의 본문과 출처. 번호로 찾아도 회사·건 조건을 다시 붙인다 */
+    @Query(value = """
+            SELECT c.id AS id,
+                   c.content AS content,
+                   c.location AS location,
+                   c.doc_id AS docId,
+                   c.start_char AS startChar,
+                   c.end_char AS endChar,
+                   m.file_name AS fileName,
+                   (m.file_dated_at AT TIME ZONE 'Asia/Seoul')::date AS fileDate
+              FROM chunks c
+              JOIN handover_materials m
+                ON m.handover_id = c.handover_id
+               AND m.id = c.material_id
+             WHERE c.company_id  = :companyId
+               AND c.handover_id = :handoverId
+               AND c.id IN (:ids)
+            """, nativeQuery = true)
+    List<ChunkRow> findChunks(@Param("companyId") Long companyId,
+                              @Param("handoverId") Long handoverId,
+                              @Param("ids") Collection<Long> ids);
+
+    /* 색인할 조각 본문 */
+    @Query("select c.id as id, c.content as content from Chunk c where c.companyId = :companyId and c.handoverId = :handoverId")
+    List<ChunkText> findTexts(@Param("companyId") Long companyId, @Param("handoverId") Long handoverId);
+
+    /* 조각이 추가되거나 지워지면 값이 바뀐다 (조각 수, 마지막 번호) */
+    @Query("select concat(count(c), '-', coalesce(max(c.id), 0)) from Chunk c where c.companyId = :companyId and c.handoverId = :handoverId")
+    String findVersion(@Param("companyId") Long companyId, @Param("handoverId") Long handoverId);
+
     // 인터페이스 기반 projection
-    interface EvidenceHit {
+    interface ChunkText {
+        Long getId();
+        String getContent();
+    }
+
+    interface ChunkRow {
         Long getId();
         String getContent();
         String getLocation();
@@ -44,6 +80,9 @@ public interface EvidenceRepository extends JpaRepository<Chunk, Long> {
         Integer getEndChar();
         String getFileName();
         java.time.LocalDate getFileDate();
+    }
+
+    interface EvidenceHit extends ChunkRow {
         Double getScore();
     }
 }

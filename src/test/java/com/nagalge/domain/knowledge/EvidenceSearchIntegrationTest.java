@@ -1,10 +1,12 @@
 package com.nagalge.domain.knowledge;
 
-import static org.hamcrest.Matchers.nullValue;
+import static org.assertj.core.api.Assertions.assertThat;
+import static org.hamcrest.Matchers.*;
 import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.post;
 import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.jsonPath;
 import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.status;
 
+import com.nagalge.domain.knowledge.repository.EvidenceRepository;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
 import org.springframework.beans.factory.annotation.Autowired;
@@ -21,7 +23,7 @@ import java.util.*;
 import java.util.stream.Collectors;
 import java.util.stream.IntStream;
 
-/* IAPI-012 근거 찾기: 내부 토큰 인증, 회사·건 범위, 벡터 검색 순서 */
+/* IAPI-012 근거 찾기: 내부 토큰 인증, 회사·건 범위, BM25 검색 순서 */
 @SpringBootTest
 @AutoConfigureMockMvc
 class EvidenceSearchIntegrationTest {
@@ -32,8 +34,9 @@ class EvidenceSearchIntegrationTest {
     @Autowired MockMvc mvc;
     @Autowired ObjectMapper json;
     @Autowired JdbcTemplate jdbc;
+    @Autowired EvidenceRepository evidence;
 
-    private long companyA, companyB, handover1, handover2, handoverB;
+    private long companyA, companyB, handover1, handover2, handoverB, material1;
 
     @BeforeEach
     void setup() {
@@ -44,7 +47,7 @@ class EvidenceSearchIntegrationTest {
         handover1 = handover(companyA);
         handover2 = handover(companyA);
         handoverB = handover(companyB);
-        long material1 = material(companyA, handover1, memberA);
+        material1 = material(companyA, handover1, memberA);
         long material2 = material(companyA, handover2, memberA);
         long materialB = material(companyB, handoverB, memberB);
 
@@ -57,19 +60,50 @@ class EvidenceSearchIntegrationTest {
     }
 
     @Test
-    void 같은_건의_조각만_가까운_순서로_돌려준다() throws Exception {
-        mvc.perform(search(body(companyA, handover1, vector(1), 5)))
+    void 같은_건의_조각만_단어가_많이_겹치는_순서로_돌려준다() throws Exception {
+        mvc.perform(search(body(companyA, handover1, "정답 조각", 5)))
                 .andExpect(status().isOk())
-                .andExpect(jsonPath("$.candidates.length()").value(2))
+                .andExpect(jsonPath("$.candidates.length()").value(3))
                 .andExpect(jsonPath("$.candidates[0].text").value("건1 정답 조각"))
-                .andExpect(jsonPath("$.candidates[0].score").value(1.0))
+                .andExpect(jsonPath("$.candidates[0].score").value(greaterThan(0.0)))
                 .andExpect(jsonPath("$.candidates[0].docId").value("DOC-1"))
-                .andExpect(jsonPath("$.candidates[1].text").value("건1 다른 조각"));
+                .andExpect(jsonPath("$.candidates[*].text").value(not(hasItem("건2 조각"))));
+    }
+
+    @Test
+    void 형태소를_나누지_않고_띄어쓰기와_기호로만_찾는다() throws Exception {
+        mvc.perform(search(body(companyA, handover1, "(정답)", 5)))
+                .andExpect(jsonPath("$.candidates.length()").value(1));
+        for (String none : List.of("정답은", "출장", "?!")) {
+            mvc.perform(search(body(companyA, handover1, none, 5)))
+                    .andExpect(status().isOk())
+                    .andExpect(jsonPath("$.candidates.length()").value(0));
+        }
+    }
+
+    @Test
+    void 조각이_추가되거나_지워지면_바로_반영된다() throws Exception {
+        String body = body(companyA, handover1, "정답", 5);
+        mvc.perform(search(body)).andExpect(jsonPath("$.candidates.length()").value(1));
+        chunk(companyA, handover1, material1, 4, "새 정답 조각", null);
+        mvc.perform(search(body)).andExpect(jsonPath("$.candidates.length()").value(2));
+        jdbc.update("delete from chunks where handover_id = ? and chunk_no = 1", handover1);
+        mvc.perform(search(body))
+                .andExpect(jsonPath("$.candidates.length()").value(1))
+                .andExpect(jsonPath("$.candidates[0].text").value("새 정답 조각"));
+    }
+
+    @Test
+    void 남겨_둔_벡터_검색도_가까운_순서로_찾는다() {
+        String vector = vector(1).stream().map(String::valueOf).collect(Collectors.joining(",", "[", "]"));
+        assertThat(evidence.searchByVector(companyA, handover1, vector, 5))
+                .extracting(EvidenceRepository.EvidenceHit::getContent)
+                .containsExactly("건1 정답 조각", "건1 다른 조각");
     }
 
     @Test
     void 근거와_출처를_명세_형식으로_돌려준다() throws Exception {
-        mvc.perform(search(body(companyA, handover1, vector(1), 1)))
+        mvc.perform(search(body(companyA, handover1, "정답", 1)))
                 .andExpect(status().isOk())
                 .andExpect(jsonPath("$.candidates[0].evidence.kind").value("chunk"))
                 .andExpect(jsonPath("$.candidates[0].evidence.id").isString())
@@ -82,14 +116,14 @@ class EvidenceSearchIntegrationTest {
     @Test
     void 자료_날짜가_없으면_date는_null() throws Exception {
         jdbc.update("update handover_materials set file_dated_at = null where handover_id = ?", handover1);
-        mvc.perform(search(body(companyA, handover1, vector(1), 1)))
+        mvc.perform(search(body(companyA, handover1, "정답", 1)))
                 .andExpect(status().isOk())
                 .andExpect(jsonPath("$.candidates[0].source.date").value(nullValue()));
     }
 
     @Test
     void limit_만큼만_돌려준다() throws Exception {
-        mvc.perform(search(body(companyA, handover1, vector(1), 1)))
+        mvc.perform(search(body(companyA, handover1, "조각", 1)))
                 .andExpect(status().isOk())
                 .andExpect(jsonPath("$.candidates.length()").value(1));
     }
@@ -100,7 +134,7 @@ class EvidenceSearchIntegrationTest {
                         .header("Authorization", "Bearer wrong")
                         .header("X-Run-Scope", "test")
                         .contentType(MediaType.APPLICATION_JSON)
-                        .content(body(companyA, handover1, vector(1), 5)))
+                        .content(body(companyA, handover1, "정답", 5)))
                 .andExpect(status().isUnauthorized())
                 .andExpect(jsonPath("$.businessCode").value("SERVICE_UNAUTHORIZED"));
     }
@@ -110,14 +144,14 @@ class EvidenceSearchIntegrationTest {
         mvc.perform(post(URL)
                         .header("Authorization", "Bearer " + TOKEN)
                         .contentType(MediaType.APPLICATION_JSON)
-                        .content(body(companyA, handover1, vector(1), 5)))
+                        .content(body(companyA, handover1, "정답", 5)))
                 .andExpect(status().isUnauthorized())
                 .andExpect(jsonPath("$.businessCode").value("RUN_SCOPE_INVALID"));
     }
 
     @Test
     void 다른_회사의_건이면_403() throws Exception {
-        mvc.perform(search(body(companyB, handover1, vector(1), 5)))
+        mvc.perform(search(body(companyB, handover1, "정답", 5)))
                 .andExpect(status().isForbidden())
                 .andExpect(jsonPath("$.businessCode").value("GRAPH_SCOPE_MISMATCH"));
     }
@@ -125,14 +159,14 @@ class EvidenceSearchIntegrationTest {
     @Test
     void 없는_건이면_409() throws Exception {
         long missing = jdbc.queryForObject("select coalesce(max(id), 0) + 1000 from handovers", Long.class);
-        mvc.perform(search(body(companyA, missing, vector(1), 5)))
+        mvc.perform(search(body(companyA, missing, "정답", 5)))
                 .andExpect(status().isConflict())
                 .andExpect(jsonPath("$.businessCode").value("HANDOVER_UNAVAILABLE"));
     }
 
     @Test
     void 벡터_차원이_틀리면_422() throws Exception {
-        mvc.perform(search(body(companyA, handover1, List.of(1.0f, 0.0f), 5)))
+        mvc.perform(search(body(companyA, handover1, "정답", List.of(1.0f, 0.0f), 5)))
                 .andExpect(status().isUnprocessableContent())
                 .andExpect(jsonPath("$.errors[0].field").value("queryVector"));
     }
@@ -147,11 +181,15 @@ class EvidenceSearchIntegrationTest {
                 .content(body);
     }
 
-    private String body(long companyId, long handoverId, List<Float> queryVector, int limit) {
+    private String body(long companyId, long handoverId, String queryText, int limit) {
+        return body(companyId, handoverId, queryText, vector(1), limit);
+    }
+
+    private String body(long companyId, long handoverId, String queryText, List<Float> queryVector, int limit) {
         return json.writeValueAsString(Map.of(
                 "scope", Map.of("companyId", String.valueOf(companyId), "handoverId", String.valueOf(handoverId)),
                 "conversationId", "c1",
-                "queryText", "테스트",
+                "queryText", queryText,
                 "queryVector", queryVector,
                 "limit", limit));
     }
