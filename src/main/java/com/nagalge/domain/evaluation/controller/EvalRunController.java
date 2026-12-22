@@ -1,5 +1,6 @@
 package com.nagalge.domain.evaluation.controller;
 
+import com.nagalge.domain.evaluation.dto.EvalRunDto.RecordRetryResponse;
 import com.nagalge.domain.evaluation.dto.EvalRunDto.RunResponse;
 import com.nagalge.domain.evaluation.dto.EvalRunDto.StartRequest;
 import com.nagalge.domain.evaluation.service.EvalRunService;
@@ -32,5 +33,15 @@ public class EvalRunController {
             @RequestHeader("Idempotency-Key") UUID key,
             @Valid @RequestBody StartRequest body) {
         return evalRuns.start(token, key, body);
+    }
+
+    @PostMapping("/{runId}/record-retry")
+    @Operation(operationId = "retryEvalRecord", summary = "LangSmith 기록 다시 시도")
+    @ResponseStatus(HttpStatus.ACCEPTED)
+    public RecordRetryResponse retryRecord(
+            @AuthenticationPrincipal String token,
+            @PathVariable String runId,
+            @RequestHeader("Idempotency-Key") UUID key) {
+        return evalRuns.retryRecord(token, runId, key);
     }
 }

@@ -2,6 +2,7 @@ package com.nagalge.domain.evaluation.dto;
 
 import com.nagalge.domain.evaluation.entity.EvalResult;
 import com.nagalge.domain.evaluation.entity.EvalRun;
+import com.fasterxml.jackson.annotation.JsonInclude;
 import jakarta.validation.constraints.NotNull;
 import jakarta.validation.constraints.Pattern;
 
@@ -20,6 +21,15 @@ public class EvalRunDto {
 
     /** API-055 응답 */
     public record RunResponse(Run run) {}
+
+    /**
+     * API-056 응답. 이미 completed 인 실행이면 기존 결과와 notice = already_done
+     */
+    @JsonInclude(JsonInclude.Include.NON_NULL)
+    public record RecordRetryResponse(Run run, String notice) {}
+
+    /** API-056 멱등 확인용 요청 내용 (경로의 실행 ID) */
+    public record RecordRetryRequest(String runId) {}
 
     /** 진행: 모든 검색 방식의 결과가 나온(대기가 아닌) 문항 수 / 고정한 문항 수 */
     public record Progress(int done, int total) {}
