@@ -1,8 +1,11 @@
 package com.nagalge.domain.evaluation.entity;
 
 import jakarta.persistence.*;
+import org.hibernate.annotations.JdbcTypeCode;
+import org.hibernate.type.SqlTypes;
 
 import java.time.OffsetDateTime;
+import java.util.Arrays;
 import java.util.UUID;
 
 // 평가 실행 (TBL-024). 진행 중(running)인 실행은 동시에 하나만 있다 (eval_runs_one_running)
@@ -27,6 +30,9 @@ public class EvalRun {
     private OffsetDateTime leaseExpiresAt;
     // API-056 이 기록 재시도를 접수함. JOB-11 이 처리하면 false
     private boolean recordRetryPending;
+    // API-056 이 받은 요청 키. 요청 기록(24시간)이 지난 뒤 같은 키로 다시 와도 두 번 접수하지 않는다
+    @JdbcTypeCode(SqlTypes.ARRAY)
+    private UUID[] recordRetryKeys = new UUID[0];
     private Long startedBy;
     private OffsetDateTime startedAt;
     private OffsetDateTime finishedAt;
@@ -61,6 +67,23 @@ public class EvalRun {
     /** JOB-10 이 실행권을 잡고 있는지 */
     public boolean heldBy(UUID lease) {
         return status.equals("running") && lease.equals(leaseToken);
+    }
+
+    /** API-056 이 이 요청 키로 이미 접수했는지 */
+    public boolean recordRetryAcceptedWith(UUID key) {
+        return Arrays.asList(recordRetryKeys).contains(key);
+    }
+
+    /**
+     * API-056 기록 재시도 접수. 이미 접수돼 JOB-11 이 처리 중이면 키만 남기고 다시 접수하지 않는다.
+     * 상태는 JOB-11 이 끝낼 때까지 record_failed 그대로다
+     */
+    public void acceptRecordRetry(UUID key) {
+        recordRetryPending = true;
+        if (!recordRetryAcceptedWith(key)) {
+            recordRetryKeys = Arrays.copyOf(recordRetryKeys, recordRetryKeys.length + 1);
+            recordRetryKeys[recordRetryKeys.length - 1] = key;
+        }
     }
 
     /** JOB-11 이 기록 재시도 실행권을 잡고 있는지 */
