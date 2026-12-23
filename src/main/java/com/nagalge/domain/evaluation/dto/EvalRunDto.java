@@ -22,6 +22,9 @@ public class EvalRunDto {
     /** API-055 응답 */
     public record RunResponse(Run run) {}
 
+    /** API-057 응답. 최근 실행부터 */
+    public record ListResponse(List<Run> items) {}
+
     /**
      * API-056 응답. 이미 completed 인 실행이면 기존 결과와 notice = already_done
      */
@@ -40,44 +43,56 @@ public class EvalRunDto {
     /** 방식별 비용(USD). 쓰지 않는 방식이면 null */
     public record Cost(Double graph, Double vector) {}
 
-    /** 평가 실행 하나 (API-055·057 공통) */
+    /** 검색 방식 하나의 합계 */
+    public record ModeTotals(long graded, long scoreSum, long errors, BigDecimal costUsd) {
+        static final ModeTotals NONE = new ModeTotals(0, 0, 0, BigDecimal.ZERO);
+
+        static ModeTotals of(EvalResult r) {
+            boolean graded = r.result().equals("graded");
+            return new ModeTotals(graded ? 1 : 0, graded ? r.score().intValue() : 0,
+                    r.result().equals("error") ? 1 : 0, r.costUsd());
+        }
+
+        ModeTotals plus(ModeTotals other) {
+            return new ModeTotals(graded + other.graded, scoreSum + other.scoreSum, errors + other.errors,
+                    costUsd.add(other.costUsd));
+        }
+
+        Double accuracy() {
+            return graded == 0 ? null : (double) scoreSum / graded / 5;
+        }
+    }
+
+    /** 평가 실행 하나 (API-055·056·057 공통) */
     public record Run(String id, String purpose, String searchMode, String status,
                       OffsetDateTime startedAt, OffsetDateTime finishedAt,
                       Progress progress, Accuracy accuracy, int errorCount, Cost costUsd,
                       String langsmithUrl, String failureCode) {
 
+        /** 결과 행으로 바로 집계한다 (API-055·056) */
         public static Run of(EvalRun run, List<EvalResult> results) {
-            boolean compare = run.searchMode().equals("compare");
             // 문항마다 아직 대기 중인 방식이 있는지
             Map<String, Boolean> pendingByQuestion = new HashMap<>();
+            Map<String, ModeTotals> totals = new HashMap<>();
             for (EvalResult r : results) {
                 pendingByQuestion.merge(r.question(), r.result().equals("pending"), Boolean::logicalOr);
+                totals.merge(r.searchMode(), ModeTotals.of(r), ModeTotals::plus);
             }
             int done = (int) pendingByQuestion.values().stream().filter(p -> !p).count();
-            int errors = (int) results.stream().filter(r -> r.result().equals("error")).count();
+            return of(run, new Progress(done, pendingByQuestion.size()), totals);
+        }
+
+        /** 이미 집계한 값으로 만든다 (API-057). totals 의 키는 검색 방식 */
+        public static Run of(EvalRun run, Progress progress, Map<String, ModeTotals> totals) {
+            ModeTotals graph = totals.getOrDefault("graph", ModeTotals.NONE);
+            ModeTotals vector = totals.getOrDefault("vector", ModeTotals.NONE);
+            boolean compare = run.searchMode().equals("compare");
             return new Run(run.id(), run.purpose(), run.searchMode(), run.status(),
-                    kst(run.startedAt()), kst(run.finishedAt()),
-                    new Progress(done, pendingByQuestion.size()),
-                    new Accuracy(accuracy(results, "graph"), compare ? accuracy(results, "vector") : null),
-                    errors,
-                    new Cost(cost(results, "graph"), compare ? cost(results, "vector") : null),
+                    kst(run.startedAt()), kst(run.finishedAt()), progress,
+                    new Accuracy(graph.accuracy(), compare ? vector.accuracy() : null),
+                    (int) (graph.errors() + vector.errors()),
+                    new Cost(graph.costUsd().doubleValue(), compare ? vector.costUsd().doubleValue() : null),
                     run.langsmithUrl(), run.failureCode());
-        }
-
-        private static Double accuracy(List<EvalResult> results, String mode) {
-            OptionalDouble average = results.stream()
-                    .filter(r -> r.searchMode().equals(mode) && r.result().equals("graded"))
-                    .mapToInt(r -> r.score().intValue())
-                    .average();
-            return average.isPresent() ? average.getAsDouble() / 5 : null;
-        }
-
-        private static Double cost(List<EvalResult> results, String mode) {
-            return results.stream()
-                    .filter(r -> r.searchMode().equals(mode))
-                    .map(EvalResult::costUsd)
-                    .reduce(BigDecimal.ZERO, BigDecimal::add)
-                    .doubleValue();
         }
 
         private static OffsetDateTime kst(OffsetDateTime time) {

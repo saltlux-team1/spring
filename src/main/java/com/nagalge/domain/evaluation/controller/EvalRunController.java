@@ -1,5 +1,6 @@
 package com.nagalge.domain.evaluation.controller;
 
+import com.nagalge.domain.evaluation.dto.EvalRunDto.ListResponse;
 import com.nagalge.domain.evaluation.dto.EvalRunDto.RecordRetryResponse;
 import com.nagalge.domain.evaluation.dto.EvalRunDto.RunResponse;
 import com.nagalge.domain.evaluation.dto.EvalRunDto.StartRequest;
@@ -23,6 +24,12 @@ public class EvalRunController {
 
     public EvalRunController(EvalRunService evalRuns) {
         this.evalRuns = evalRuns;
+    }
+
+    @GetMapping
+    @Operation(operationId = "listEvalRuns", summary = "평가 결과 목록")
+    public ListResponse list(@AuthenticationPrincipal String token) {
+        return evalRuns.list(token);
     }
 
     @PostMapping

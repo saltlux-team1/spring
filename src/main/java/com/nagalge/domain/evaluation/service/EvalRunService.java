@@ -36,6 +36,24 @@ public class EvalRunService {
         this.questions = questions;
     }
 
+    /** API-057 평가 결과 목록. 결과 행을 모두 읽지 않고 DB 에서 집계한 값으로 만든다 */
+    public ListResponse list(String token) {
+        sessions.current(token).require("super_admin");
+        Map<Long, Progress> progress = new HashMap<>();
+        for (var p : results.progressByRun()) {
+            progress.put(p.getRunId(), new Progress(p.getDone().intValue(), p.getTotal().intValue()));
+        }
+        Map<Long, Map<String, ModeTotals>> totals = new HashMap<>();
+        for (var t : results.totalsByRunAndMode()) {
+            totals.computeIfAbsent(t.getRunId(), id -> new HashMap<>()).put(t.getSearchMode(),
+                    new ModeTotals(t.getGraded(), t.getScoreSum(), t.getErrors(), t.getCostUsd()));
+        }
+        return new ListResponse(runs.findAllByOrderByStartedAtDescIdDesc().stream()
+                .map(run -> Run.of(run, progress.getOrDefault(run.rawId(), new Progress(0, 0)),
+                        totals.getOrDefault(run.rawId(), Map.of())))
+                .toList());
+    }
+
     /**
      * API-055 평가 실행. 실행과 문항별·검색 방식별 결과 행(pending)을 한 트랜잭션으로 저장하고 202 를 준다.
      * 실제 답변·채점·기록은 JOB-10 이 진행 중(running) 실행을 잡아서 한다

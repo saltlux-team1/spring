@@ -6,10 +6,14 @@ import org.springframework.data.jpa.repository.*;
 import jakarta.persistence.LockModeType;
 
 import java.time.OffsetDateTime;
+import java.util.List;
 import java.util.UUID;
 
 public interface EvalRunRepository extends JpaRepository<EvalRun, Long> {
     boolean existsByStatus(String status);
+
+    // API-057: 최근 실행부터
+    List<EvalRun> findAllByOrderByStartedAtDescIdDesc();
 
     EvalRun findByStartedByAndRequestKey(Long startedBy, UUID requestKey);
 
