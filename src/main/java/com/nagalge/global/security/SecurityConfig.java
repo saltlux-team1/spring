@@ -1,24 +1,25 @@
 package com.nagalge.global.security;
 
-import com.nagalge.global.exception.ErrorCode;
-import com.nagalge.global.response.ErrorResponse;
 import jakarta.servlet.*;
 import jakarta.servlet.http.*;
+import org.springframework.beans.factory.annotation.Value;
 import org.springframework.context.annotation.*;
+import org.springframework.core.annotation.Order;
 import org.springframework.core.env.Environment;
 import org.springframework.http.*;
 import org.springframework.security.authentication.*;
 import org.springframework.security.authentication.dao.DaoAuthenticationProvider;
 import org.springframework.security.config.Customizer;
 import org.springframework.security.config.annotation.web.builders.HttpSecurity;
+import org.springframework.security.config.http.SessionCreationPolicy;
 import org.springframework.security.core.userdetails.UserDetailsService;
 import org.springframework.security.crypto.bcrypt.BCryptPasswordEncoder;
 import org.springframework.security.web.*;
 import org.springframework.security.web.access.AccessDeniedHandler;
+import org.springframework.security.web.authentication.UsernamePasswordAuthenticationFilter;
 import org.springframework.security.web.context.*;
 import org.springframework.session.web.http.DefaultCookieSerializer;
 import org.springframework.web.filter.OncePerRequestFilter;
-import tools.jackson.databind.ObjectMapper;
 
 import java.io.IOException;
 import java.time.Duration;
@@ -54,23 +55,27 @@ public class SecurityConfig {
         return new HttpSessionSecurityContextRepository();
     }
 
-    private void error(HttpServletResponse response, ObjectMapper json, ErrorCode code) throws IOException {
-        response.setStatus(code.getStatus().value());
-        response.setContentType(MediaType.APPLICATION_JSON_VALUE);
-        json.writeValue(response.getOutputStream(), ErrorResponse.of(code));
+    // AI server -> Spring server
+    @Bean
+    @Order(1)
+    SecurityFilterChain internalFilterChain(HttpSecurity http, AuthenticationEntryPoint entryPoint,
+                                            AccessDeniedHandler denied, RunScopes runScopes,
+                                            @Value("${nagalge.internal.ai-service-token:}") String aiServiceToken) throws Exception {
+
+        return http.securityMatcher("/internal/**")
+                .csrf(csrf -> csrf.disable())
+                .sessionManagement(s -> s.sessionCreationPolicy(SessionCreationPolicy.STATELESS))
+                .requestCache(cache -> cache.disable())
+                .logout(logout -> logout.disable())
+                .addFilterBefore(new InternalServiceTokenFilter(aiServiceToken, runScopes),
+                        UsernamePasswordAuthenticationFilter.class)
+                .exceptionHandling(e -> e.authenticationEntryPoint(entryPoint).accessDeniedHandler(denied))
+                .authorizeHttpRequests(auth -> auth.anyRequest().hasAuthority("ai_service"))
+                .build();
     }
 
     @Bean
-    AuthenticationEntryPoint authenticationEntryPoint(ObjectMapper json) {
-        return (request, response, ex) -> error(response, json, ErrorCode.UNAUTHENTICATED);
-    }
-
-    @Bean
-    AccessDeniedHandler accessDeniedHandler(ObjectMapper json) {
-        return (request, response, ex) -> error(response, json, ErrorCode.FORBIDDEN);
-    }
-
-    @Bean
+    @Order(2)
     SecurityFilterChain securityFilterChain(HttpSecurity http, SecurityContextRepository contexts,
             AuthenticationEntryPoint entryPoint, AccessDeniedHandler denied, Environment environment) throws Exception {
         if (environment.matchesProfiles("dev", "local")) {

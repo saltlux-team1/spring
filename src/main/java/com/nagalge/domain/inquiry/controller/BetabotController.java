@@ -1,0 +1,32 @@
+package com.nagalge.domain.inquiry.controller;
+
+import com.nagalge.domain.inquiry.dto.BetabotDto.*;
+import com.nagalge.domain.inquiry.service.BetabotService;
+
+import io.swagger.v3.oas.annotations.Operation;
+import io.swagger.v3.oas.annotations.tags.Tag;
+import jakarta.validation.Valid;
+import org.springframework.http.HttpStatus;
+import org.springframework.security.core.annotation.AuthenticationPrincipal;
+import org.springframework.web.bind.annotation.*;
+
+@RestController
+@RequestMapping("/api/v1/handovers")
+@Tag(name = "베타봇과 문의")
+public class BetabotController {
+    private final BetabotService service;
+
+    public BetabotController(BetabotService service) {
+        this.service = service;
+    }
+
+    @PostMapping("/{handoverId}/betabot/messages")
+    @Operation(operationId = "askBetabot", summary = "베타봇에 묻기")
+    @ResponseStatus(HttpStatus.CREATED)
+    public Answer askBetabot(
+            @AuthenticationPrincipal String token,
+            @PathVariable String handoverId,
+            @Valid @RequestBody Ask body) {
+        return service.ask(token, handoverId, body);
+    }
+}

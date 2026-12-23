@@ -13,6 +13,11 @@ spring:
     url: jdbc:postgresql://${DB_HOST}:${DB_PORT}/${DB_NAME}
     username: ${DB_USERNAME}
     password: ${DB_PASSWORD}
+  neo4j:
+    uri: ${NEO4J_URI:bolt://localhost:7687}
+    authentication:
+      username: ${NEO4J_USERNAME:neo4j}
+      password: ${NEO4J_PASSWORD:}
   jpa:
     open-in-view: false
     hibernate:
@@ -49,3 +54,12 @@ nagalge:
   admin:
     email: ${NAGALGE_ADMIN_EMAIL:}
     password: ${NAGALGE_ADMIN_PASSWORD:}
+  internal:
+    ai-service-token: ${AI_SERVICE_TOKEN:}
+    # Spring 이 AI 서버를 부를 때 쓰는 토큰. AI 서버의 값과 같아야 한다
+    backend-service-token: ${BACKEND_SERVICE_TOKEN:}
+    # X-Run-Scope 서명 키. Spring 만 알고 있어야 한다
+    run-scope-secret: ${RUN_SCOPE_SECRET:}
+  ai:
+    base-url: ${AI_SERVER_URL:http://localhost:8000}
+    timeout: 10s   # AI 서버의 전체 제한 시간(9초)보다 길게 둔다
