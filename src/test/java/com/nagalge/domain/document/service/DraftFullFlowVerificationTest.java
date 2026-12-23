@@ -48,9 +48,9 @@ class DraftFullFlowVerificationTest {
     @DynamicPropertySource
     static void properties(DynamicPropertyRegistry properties) {
         properties.add("nagalge.ai.base-url", () -> "http://127.0.0.1:" + AI_PORT);
-        properties.add("nagalge.ai.backend-service-token", () -> "draft-smoke-outbound");
+        properties.add("nagalge.internal.backend-service-token", () -> "draft-smoke-outbound");
         properties.add("nagalge.internal.ai-service-token", () -> "draft-smoke-inbound");
-        properties.add("nagalge.ai.draft-run-scope", () -> "test");
+        properties.add("nagalge.ai.draft-enabled", () -> "true");
         properties.add("nagalge.ai.draft-poll-interval", () -> "300ms");
     }
 
