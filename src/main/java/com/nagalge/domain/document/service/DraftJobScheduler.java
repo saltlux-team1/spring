@@ -12,31 +12,28 @@ import org.springframework.stereotype.Component;
 import java.time.Duration;
 
 @Component
-@ConditionalOnProperty(name = {"nagalge.ai.base-url", "nagalge.ai.draft-run-scope"})
+@ConditionalOnProperty(name = "nagalge.ai.draft-enabled", havingValue = "true")
 public class DraftJobScheduler {
     private final DraftJobWorker worker;
     private final DraftResultService results;
     private final DraftJobRepository jobs;
     private final Duration leaseDuration;
-    private final String runScope;
 
     public DraftJobScheduler(DraftJobWorker worker, DraftResultService results, DraftJobRepository jobs,
                              @Value("${nagalge.ai.draft-lease-duration:2m}") Duration leaseDuration,
-                             @Value("${nagalge.ai.draft-read-timeout:60s}") Duration readTimeout,
-                             @Value("${nagalge.ai.draft-run-scope}") String runScope) {
-        if (runScope.isBlank() || leaseDuration.compareTo(readTimeout.plusSeconds(3)) <= 0) {
-            throw new IllegalArgumentException("초안작성작업의 실행 범위와 실행권 유효 시간을 확인해 주세요.");
+                             @Value("${nagalge.ai.draft-read-timeout:60s}") Duration readTimeout) {
+        if (leaseDuration.compareTo(readTimeout.plusSeconds(3)) <= 0) {
+            throw new IllegalArgumentException("초안작성작업의 실행권 유효 시간을 확인해 주세요.");
         }
         this.worker = worker;
         this.results = results;
         this.jobs = jobs;
         this.leaseDuration = leaseDuration;
-        this.runScope = runScope;
     }
 
     @Scheduled(fixedDelayString = "${nagalge.ai.draft-poll-interval:5s}")
     public void runNext() {
-        worker.runNext(leaseDuration, job -> runScope).ifPresent(this::save);
+        worker.runNext(leaseDuration).ifPresent(this::save);
     }
 
     private void save(DraftRun run) {
