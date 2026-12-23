@@ -21,8 +21,10 @@ public class InternalServiceTokenFilter extends OncePerRequestFilter {
     private static final String BEARER = "Bearer ";
 
     private final byte[] expectedToken;
+    private final RunScopes runScopes;
 
-    public InternalServiceTokenFilter(String expectedToken) {
+    public InternalServiceTokenFilter(String expectedToken, RunScopes runScopes) {
+        this.runScopes = runScopes;
         this.expectedToken = expectedToken == null ? new byte[0] : expectedToken.getBytes(StandardCharsets.UTF_8);
     }
 
@@ -40,16 +42,16 @@ public class InternalServiceTokenFilter extends OncePerRequestFilter {
             return;
         }
 
-        // X-Run-Scope 검사
-        String runScope = request.getHeader(RUN_SCOPE_HEADER);
-        if (runScope == null || runScope.isBlank()) {
+        // X-Run-Scope 의 서명과 만료 검사. 요청한 회사·건과 같은지는 본문을 읽은 뒤 서비스에서 본다
+        RunScope runScope = runScopes.verify(request.getHeader(RUN_SCOPE_HEADER));
+        if (runScope == null) {
             reject(request, response, chain, ErrorCode.RUN_SCOPE_INVALID);
             return;
         }
 
         // 토큰 검사 통과한 요청 -> AI 서버의 요청으로 인증 처리 -> Controller
         var auth = new UsernamePasswordAuthenticationToken(
-                "ai-server", null, AuthorityUtils.createAuthorityList("ai_service"));
+                runScope, null, AuthorityUtils.createAuthorityList("ai_service"));
         var context = SecurityContextHolder.createEmptyContext();
         context.setAuthentication(auth);
         SecurityContextHolder.setContext(context);

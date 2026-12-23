@@ -59,7 +59,7 @@ public class SecurityConfig {
     @Bean
     @Order(1)
     SecurityFilterChain internalFilterChain(HttpSecurity http, AuthenticationEntryPoint entryPoint,
-                                            AccessDeniedHandler denied,
+                                            AccessDeniedHandler denied, RunScopes runScopes,
                                             @Value("${nagalge.internal.ai-service-token:}") String aiServiceToken) throws Exception {
 
         return http.securityMatcher("/internal/**")
@@ -67,7 +67,7 @@ public class SecurityConfig {
                 .sessionManagement(s -> s.sessionCreationPolicy(SessionCreationPolicy.STATELESS))
                 .requestCache(cache -> cache.disable())
                 .logout(logout -> logout.disable())
-                .addFilterBefore(new InternalServiceTokenFilter(aiServiceToken),
+                .addFilterBefore(new InternalServiceTokenFilter(aiServiceToken, runScopes),
                         UsernamePasswordAuthenticationFilter.class)
                 .exceptionHandling(e -> e.authenticationEntryPoint(entryPoint).accessDeniedHandler(denied))
                 .authorizeHttpRequests(auth -> auth.anyRequest().hasAuthority("ai_service"))
