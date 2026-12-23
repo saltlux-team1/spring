@@ -5,6 +5,7 @@ import java.time.OffsetDateTime;
 import java.util.List;
 import java.util.Map;
 
+/* Spring  ←── BetaAnswerDto ──→  AI 서버 */
 /* AI 서버의 베타봇 답 만들기 (IAPI-007) 요청과 응답 */
 public class BetaAnswerDto {
 
