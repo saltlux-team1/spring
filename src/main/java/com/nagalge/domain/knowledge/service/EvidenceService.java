@@ -7,6 +7,7 @@ import com.nagalge.domain.knowledge.repository.EvidenceRepository;
 import com.nagalge.domain.knowledge.repository.EvidenceRepository.*;
 import com.nagalge.global.exception.BusinessException;
 import com.nagalge.global.exception.ErrorCode;
+import com.nagalge.global.security.RunScope;
 import org.springframework.dao.DataAccessException;
 import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Transactional;
@@ -38,22 +39,28 @@ public class EvidenceService {
     }
 
     /* 근거 찾기 */
-    public EvidenceDto.Response findEvidence(EvidenceDto.Request request) {
+    public EvidenceDto.Response findEvidence(RunScope runScope, EvidenceDto.Request request) {
 
         EvidenceDto.Scope scope = request.scope();
 
-        // 1. 건 확인. 종료된 건은 행이 지워지므로 없으면 종료로 본다
+        // 1. 이번 실행에 허용된 회사·건·실행 번호인지 확인
+        if (!runScope.allows(RunScope.FIND_EVIDENCE, scope.companyId(), scope.handoverId(),
+                request.conversationId())) {
+            throw new BusinessException(ErrorCode.GRAPH_SCOPE_MISMATCH);
+        }
+
+        // 2. 건 확인. 종료된 건은 행이 지워지므로 없으면 종료로 본다
         Handover handover = handoverRepository.find(scope.handoverId());
         if (handover == null) {
             throw new BusinessException(ErrorCode.HANDOVER_UNAVAILABLE);
         }
 
-        // 2. 요청한 회사와 건의 회사가 같은지 확인
+        // 3. 요청한 회사와 건의 회사가 같은지 확인
         if (!handover.company.id().equals(scope.companyId())) {
             throw new BusinessException(ErrorCode.GRAPH_SCOPE_MISMATCH);
         }
 
-        // 3. 검색
+        // 4. 검색
         Long companyId = Long.valueOf(scope.companyId());
         Long handoverId = Long.valueOf(scope.handoverId());
         try {
