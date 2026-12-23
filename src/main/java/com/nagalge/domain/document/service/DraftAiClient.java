@@ -1,5 +1,7 @@
 package com.nagalge.domain.document.service;
 
+import com.nagalge.global.security.InternalServiceTokenFilter;
+import com.nagalge.global.security.RunScopes;
 import org.springframework.beans.factory.annotation.Value;
 import org.springframework.boot.autoconfigure.condition.ConditionalOnProperty;
 import org.springframework.http.MediaType;
@@ -14,19 +16,22 @@ import java.time.LocalDate;
 import java.util.List;
 
 @Component
-@ConditionalOnProperty(name = "nagalge.ai.base-url")
+@ConditionalOnProperty(name = "nagalge.ai.draft-enabled", havingValue = "true")
 public class DraftAiClient {
     private final RestClient client;
     private final String serviceToken;
+    private final RunScopes runScopes;
 
     public DraftAiClient(
             @Value("${nagalge.ai.base-url}") String baseUrl,
-            @Value("${nagalge.ai.backend-service-token:${BACKEND_SERVICE_TOKEN:}}") String serviceToken,
-            @Value("${nagalge.ai.draft-read-timeout:60s}") Duration readTimeout) {
+            @Value("${nagalge.internal.backend-service-token}") String serviceToken,
+            @Value("${nagalge.ai.draft-read-timeout:60s}") Duration readTimeout,
+            RunScopes runScopes) {
         if (serviceToken.isBlank()) {
             throw new IllegalArgumentException("IAPI-004 호출에 사용할 서비스 토큰을 설정해야 합니다.");
         }
         this.serviceToken = serviceToken;
+        this.runScopes = runScopes;
         var httpClient = HttpClient.newBuilder()
                 .version(HttpClient.Version.HTTP_1_1)
                 .connectTimeout(Duration.ofSeconds(3))
@@ -37,13 +42,17 @@ public class DraftAiClient {
     }
 
     /** 준비된 문항과 확정 값을 IAPI-004에 보내고 문항별 초안 응답을 받는다. */
-    public DraftResponse writeDraft(DraftRequest request, String runScope, String traceId) {
+    public DraftResponse writeDraft(DraftRequest request, String traceId) {
+        Scope scope = request.scope();
+        String runId = "run-draft-" + scope.handoverId() + "-" + traceId;
+        // 초안 작성 시점에는 승인본 ID가 없다.
+        String runScope = runScopes.forEvidence(scope.companyId(), scope.handoverId(), "0", runId);
         var response = client.post()
                 .uri("/internal/v1/drafts")
                 .contentType(MediaType.APPLICATION_JSON)
                 .accept(MediaType.APPLICATION_JSON)
                 .headers(headers -> headers.setBearerAuth(serviceToken))
-                .header("X-Run-Scope", runScope)
+                .header(InternalServiceTokenFilter.RUN_SCOPE_HEADER, runScope)
                 .header("X-Trace-Id", traceId)
                 .body(request)
                 .retrieve()
