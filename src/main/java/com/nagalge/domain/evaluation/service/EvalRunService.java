@@ -27,13 +27,15 @@ public class EvalRunService {
     private final EvalRunRepository runs;
     private final EvalResultRepository results;
     private final GoldenQuestionRepository questions;
+    private final EvalRunDetails details;
 
     public EvalRunService(Sessions sessions, EvalRunRepository runs, EvalResultRepository results,
-                          GoldenQuestionRepository questions) {
+                          GoldenQuestionRepository questions, EvalRunDetails details) {
         this.sessions = sessions;
         this.runs = runs;
         this.results = results;
         this.questions = questions;
+        this.details = details;
     }
 
     /** API-057 평가 결과 목록. 결과 행을 모두 읽지 않고 DB 에서 집계한 값으로 만든다 */
@@ -52,6 +54,13 @@ public class EvalRunService {
                 .map(run -> Run.of(run, progress.getOrDefault(run.rawId(), new Progress(0, 0)),
                         totals.getOrDefault(run.rawId(), Map.of())))
                 .toList());
+    }
+
+    /** API-058 평가 결과 보기. 저장해 둔 값만 쓰므로 LangSmith 가 열리지 않아도 보인다 */
+    public DetailResponse get(String token, String runId) {
+        sessions.current(token).require("super_admin");
+        EvalRun run = runs.findById(Sessions.parseId(runId)).orElseThrow(() -> new BusinessException(NOT_FOUND));
+        return details.of(run, results.findByRunIdOrderByIdAsc(run.rawId()));
     }
 
     /**
