@@ -2,7 +2,9 @@ package com.nagalge.domain.evaluation.dto;
 
 import com.nagalge.domain.evaluation.entity.EvalResult;
 import com.nagalge.domain.evaluation.entity.EvalRun;
+import com.nagalge.domain.evaluation.dto.EvalAiDto.Span;
 import com.fasterxml.jackson.annotation.JsonInclude;
+import com.fasterxml.jackson.annotation.JsonProperty;
 import jakarta.validation.constraints.NotNull;
 import jakarta.validation.constraints.Pattern;
 
@@ -24,6 +26,27 @@ public class EvalRunDto {
 
     /** API-057 응답. 최근 실행부터 */
     public record ListResponse(List<Run> items) {}
+
+    /** API-058 응답. failures: 1~4점 문항과 처리 오류 문항 */
+    public record DetailResponse(Run run, Retrieval retrieval, List<Failure> failures) {}
+
+    /** 방식별 근거 검색 지표. 답변 정확도(run.accuracy)와 따로 준다. 쓰지 않는 방식이면 null */
+    public record Retrieval(RetrievalScores graph, RetrievalScores vector) {}
+
+    /** 정답 구간이 있는 채점 문항의 평균. 그런 문항이 없으면 값이 null */
+    public record RetrievalScores(Double recallAt5, Double precisionAt5, Double mrr) {}
+
+    /**
+     * API-058 실패 사례 하나. 모두 평가 시작 때 고정했거나 그때 저장한 값이다.
+     * evidence_spans: 정답 구간, evidence: 검색 순위순 조각. 오류 문항은 factVerdicts·score 가 null
+     */
+    public record Failure(String searchMode, String question, String expectedAnswer, String answer, String result,
+                          List<String> requiredFacts, List<String> optionalFacts,
+                          @JsonProperty("evidence_spans") List<Span> evidenceSpans, List<Span> evidence,
+                          FactVerdicts factVerdicts, Integer score) {}
+
+    /** 사실별 판정 (correct / missing / wrong). requiredFacts·optionalFacts 와 같은 순서 */
+    public record FactVerdicts(List<String> required, List<String> optional) {}
 
     /**
      * API-056 응답. 이미 completed 인 실행이면 기존 결과와 notice = already_done
@@ -63,13 +86,13 @@ public class EvalRunDto {
         }
     }
 
-    /** 평가 실행 하나 (API-055·056·057 공통) */
+    /** 평가 실행 하나 (API-055~058 공통) */
     public record Run(String id, String purpose, String searchMode, String status,
                       OffsetDateTime startedAt, OffsetDateTime finishedAt,
                       Progress progress, Accuracy accuracy, int errorCount, Cost costUsd,
                       String langsmithUrl, String failureCode) {
 
-        /** 결과 행으로 바로 집계한다 (API-055·056) */
+        /** 결과 행으로 바로 집계한다 (API-055·056·058) */
         public static Run of(EvalRun run, List<EvalResult> results) {
             // 문항마다 아직 대기 중인 방식이 있는지
             Map<String, Boolean> pendingByQuestion = new HashMap<>();
