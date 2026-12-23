@@ -22,6 +22,9 @@ public class EvalRunDto {
     /** API-055 응답 */
     public record RunResponse(Run run) {}
 
+    /** API-057 응답. 최근 실행부터 */
+    public record ListResponse(List<Run> items) {}
+
     /**
      * API-056 응답. 이미 completed 인 실행이면 기존 결과와 notice = already_done
      */
