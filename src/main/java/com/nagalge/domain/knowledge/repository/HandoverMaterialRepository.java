@@ -7,8 +7,21 @@ import org.springframework.data.jpa.repository.Query;
 import org.springframework.data.repository.query.Param;
 
 import java.util.List;
+import java.util.UUID;
 
 public interface HandoverMaterialRepository extends JpaRepository<HandoverMaterial, Long> {
+    // 접수된 자료는 작업자가 추출을 시작하기 전까지 pending 상태일 수 있다.
+    String PENDING_MATERIALS = """
+            from handover_materials m
+            where m.company_id = :companyId and m.handover_id = :handoverId and m.status = 'pending'
+              and not exists (
+                  select 1 from jobs j
+                  where j.company_id = m.company_id and j.handover_id = m.handover_id
+                    and j.kind = 'material_process' and j.target_type = 'material' and j.target_id = m.id
+                    and j.finished_at is null
+              )
+            """;
+
     @Query("select coalesce(sum(m.sizeBytes), 0) from HandoverMaterial m where m.handoverId = :handoverId")
     long sumSizeBytes(@Param("handoverId") Long handoverId);
 
@@ -18,10 +31,6 @@ public interface HandoverMaterialRepository extends JpaRepository<HandoverMateri
     List<HandoverMaterial> findByHandoverIdOrderById(Long handoverId);
 
     boolean existsByHandoverIdAndFileNameAndContentHash(Long handoverId, String fileName, String contentHash);
-
-    // 같은 건의 요청을 줄 세운다 (용량 계산이 겹치지 않게)
-    @Query(value = "select id from handovers where id = :id for update", nativeQuery = true)
-    Long lockHandover(@Param("id") long id);
 
     // 건 합계는 handovers.material_total_bytes에 둔다
     @Query(value = "select material_total_bytes from handovers where id = :id", nativeQuery = true)
@@ -34,4 +43,78 @@ public interface HandoverMaterialRepository extends JpaRepository<HandoverMateri
             where id = :id and material_total_bytes + :bytes <= 1073741824
             """, nativeQuery = true)
     int reserve(@Param("id") long id, @Param("bytes") long bytes);
+
+    @Query(value = "select count(*) " + PENDING_MATERIALS, nativeQuery = true)
+    long countPending(@Param("companyId") long companyId, @Param("handoverId") long handoverId);
+
+    @Modifying
+    @Query(value = """
+            insert into jobs (company_id, handover_id, kind, status, target_type, target_id, round_key, dedupe_key)
+            select m.company_id, m.handover_id, 'material_process', 'waiting', 'material', m.id, :round,
+                   concat(m.company_id, '/', m.handover_id, '/material_process/', m.id, '/', cast(:round as text))
+            """ + PENDING_MATERIALS, nativeQuery = true)
+    int enqueuePending(@Param("companyId") long companyId, @Param("handoverId") long handoverId,
+                       @Param("round") UUID round);
+
+    @Query(value = """
+            select count(*) from jobs
+            where company_id = :companyId and handover_id = :handoverId and kind = 'material_process'
+              and round_key = (
+                  select round_key from jobs
+                  where company_id = :companyId and handover_id = :handoverId
+                    and (kind = 'material_process' or (kind = 'graph_build' and target_type is null))
+                  order by id desc limit 1
+              )
+            """, nativeQuery = true)
+    long countLatestRoundMaterials(@Param("companyId") long companyId, @Param("handoverId") long handoverId);
+
+    // 삭제 자료의 정리 작업을 이번 회차의 그래프 재구성에 연결한다.
+    // 정리는 삭제 직후 돌아 먼저 끝날 수 있으므로, 끝났는지가 아니라 회차에 넣은 적이 있는지로 고른다.
+    // 파일 처리와 삭제 정리가 모두 성공할 때까지 실행 시각을 열지 않는다.
+    @Modifying
+    @Query(value = """
+            insert into jobs (company_id, handover_id, kind, status, round_key, dedupe_key, payload, run_at)
+            select :companyId, :handoverId, 'graph_build', 'waiting', :round,
+                   concat(:companyId, '/', :handoverId, '/graph_build/', cast(:round as text)),
+                   jsonb_build_object('cleanupJobIds', jsonb_agg(cast(cleanup.id as text) order by cleanup.id)),
+                   cast('infinity' as timestamptz)
+            from jobs cleanup
+            where cleanup.company_id = :companyId and cleanup.handover_id = :handoverId
+              and cleanup.kind = 'graph_build' and cleanup.target_type = 'material'
+              and not exists (
+                  select 1 from jobs rebuild
+                  where rebuild.company_id = cleanup.company_id and rebuild.handover_id = cleanup.handover_id
+                    and rebuild.kind = 'graph_build' and rebuild.target_type is null
+                    and (rebuild.payload -> 'cleanupJobIds') @> jsonb_build_array(cast(cleanup.id as text))
+              )
+            having count(*) > 0
+            """, nativeQuery = true)
+    int enqueueGraphRebuild(@Param("companyId") long companyId, @Param("handoverId") long handoverId,
+                            @Param("round") UUID round);
+
+    @Modifying
+    @Query(value = """
+            update jobs rebuild set run_at = now()
+            where rebuild.kind = 'graph_build' and rebuild.target_type is null
+              and rebuild.status = 'waiting' and rebuild.finished_at is null
+              and rebuild.run_at = cast('infinity' as timestamptz)
+              and rebuild.payload -> 'cleanupJobIds' is not null
+              and not exists (
+                  select 1 from jobs material
+                  where material.company_id = rebuild.company_id and material.handover_id = rebuild.handover_id
+                    and material.round_key = rebuild.round_key and material.kind = 'material_process'
+                    and (material.status <> 'succeeded' or material.finished_at is null)
+              )
+              and not exists (
+                  select 1 from jsonb_array_elements_text(rebuild.payload -> 'cleanupJobIds') as dependency(id)
+                  where not exists (
+                      select 1 from jobs cleanup
+                      where cleanup.company_id = rebuild.company_id and cleanup.handover_id = rebuild.handover_id
+                        and cleanup.id = cast(dependency.id as bigint)
+                        and cleanup.kind = 'graph_build' and cleanup.target_type = 'material'
+                        and cleanup.status = 'succeeded' and cleanup.finished_at is not null
+                  )
+              )
+            """, nativeQuery = true)
+    int releaseReadyGraphRebuilds();
 }

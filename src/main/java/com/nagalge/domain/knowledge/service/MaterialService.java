@@ -13,6 +13,7 @@ import com.nagalge.domain.knowledge.repository.HandoverMaterialRepository;
 import com.nagalge.global.exception.BusinessException;
 import com.nagalge.global.response.FieldErrorDetail;
 import lombok.RequiredArgsConstructor;
+import org.springframework.scheduling.annotation.Scheduled;
 import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Isolation;
 import org.springframework.transaction.annotation.Transactional;
@@ -54,7 +55,7 @@ public class MaterialService {
         if (!role.equals("supervisor") && !writes(role)) throw new BusinessException(FORBIDDEN);
         List<MaterialDto.MaterialItem> items = materialRepository.findByHandoverIdOrderById(caseKey).stream()
                 .map(MaterialService::item).toList();
-        long pending = items.stream().filter(i -> i.status().equals("pending")).count();
+        long pending = materialRepository.countPending(Long.parseLong(h.company.id()), caseKey);
         return new MaterialDto.MaterialList(
                 h.materialStatus, materialRepository.usedBytes(caseKey), LIMIT_BYTES, pending, items);
     }
@@ -73,7 +74,7 @@ public class MaterialService {
     // API-021 자료 올리기
     public MaterialDto.UploadResponse upload(String token, String handoverId, UUID key,
                                              List<MultipartFile> files, String replacesMaterialId) {
-        Member m = sessions.current(token);
+        if (token == null) throw new BusinessException(UNAUTHENTICATED);
         long caseKey = Sessions.parseId(handoverId);
         if (files == null || files.isEmpty()) throw invalid("files", "required");
         if (replacesMaterialId != null && files.size() != 1) throw invalid("files", "invalid_length");
@@ -86,8 +87,9 @@ public class MaterialService {
         body.put("replacesMaterialId", replacesMaterialId);
         body.put("files", uploads.stream()
                 .map(u -> List.of(String.valueOf(u.name()), u.size(), u.hash())).toList());
-        // 저장된 첫 응답을 다시 줄 때도 지금 권한이 있어야 한다. 상태는 새로 처리할 때만 본다 (DEC-API-06)
-        materialRepository.lockHandover(caseKey);
+        // 파일 지문을 계산한 뒤 건, 회원 순서로 잠그고 현재 권한을 검사한다 (DEC-API-06).
+        cases.lockHandover(caseKey);
+        Member m = sessions.current(token);
         Handover h = writer(caseKey, m);
         return sessions.once(m, "material/" + handoverId + "/upload", key, body,
                 MaterialDto.UploadResponse.class, () -> {
@@ -123,6 +125,39 @@ public class MaterialService {
                     materialRepository.flush();
                     return new MaterialDto.UploadResponse(results, materialRepository.usedBytes(caseKey), LIMIT_BYTES);
                 });
+    }
+
+    // API-024 수집 끝내기: 자료와 후속 작업을 회차 단위로 접수한다.
+    public MaterialDto.FinishCollectionResponse finishCollection(String token, String handoverId, UUID key) {
+        if (token == null) throw new BusinessException(UNAUTHENTICATED);
+        long caseKey = Sessions.parseId(handoverId);
+        cases.lockHandover(caseKey);
+        Member m = sessions.current(token);
+        Handover h = writer(caseKey, m);
+        long companyKey = Long.parseLong(h.company.id());
+
+        return sessions.once(m, "material/" + handoverId + "/finish", key, null,
+                MaterialDto.FinishCollectionResponse.class, () -> {
+                    requireDrafting(h);
+                    if (h.materialStatus.equals("processing")) {
+                        return new MaterialDto.FinishCollectionResponse("processing",
+                                materialRepository.countLatestRoundMaterials(companyKey, caseKey));
+                    }
+
+                    UUID round = UUID.randomUUID();
+                    int queued = materialRepository.enqueuePending(companyKey, caseKey, round);
+                    boolean hasCleanup = materialRepository.enqueueGraphRebuild(companyKey, caseKey, round) > 0;
+                    if (queued == 0 && !hasCleanup) throw new BusinessException(NOTHING_TO_PROCESS);
+
+                    h.materialStatus = "processing";
+                    return new MaterialDto.FinishCollectionResponse("processing", queued);
+                });
+    }
+
+    // 선행 작업이 모두 성공한 그래프 작업만 실행 시각을 열어 준다.
+    @Scheduled(fixedDelay = 5000)
+    public void releaseReadyGraphRebuilds() {
+        materialRepository.releaseReadyGraphRebuilds();
     }
 
     // ---- 권한과 상태 ----
