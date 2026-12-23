@@ -66,7 +66,8 @@ public class BetaAnswerClient {
         // AI 서버가 만드는 conversationId 와 같은 형식이어야 한다 (ai: beta_answer_service.conversation_id_of).
         // 다르면 근거 찾기가 GRAPH_SCOPE_MISMATCH 로 막힌다
         String runId = "run-beta-" + scope.handoverId() + "-" + traceId;
-        String runScope = runScopes.forEvidence(scope.companyId(), scope.handoverId(), documentId.toString(), runId);
+        String runScope = runScopes.forApprovedEvidence(scope.companyId(), scope.handoverId(), documentId.toString(),
+                runId);
         Response response;
         try {
             response = client.post()

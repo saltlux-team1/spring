@@ -37,6 +37,11 @@ public class RunScopes {
         return issue(new RunScope(RunScope.FIND_EVIDENCE, companyId, handoverId, documentId, runId), Instant.now());
     }
 
+    public String forApprovedEvidence(String companyId, String handoverId, String documentId, String runId) {
+        return issue(new RunScope(RunScope.FIND_APPROVED_EVIDENCE, companyId, handoverId, documentId, runId),
+                Instant.now());
+    }
+
     /* 서명이 틀리거나 만료됐거나 형식이 다르면 null */
     public RunScope verify(String token) {
         return verify(token, Instant.now());
