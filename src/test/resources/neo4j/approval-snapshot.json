@@ -1,0 +1,40 @@
+{
+  "items": [
+    {
+      "questionId": "801",
+      "title": "주요 거래처 단가",
+      "value": "1,300원",
+      "materialValue": "1,200원",
+      "citations": [
+        {
+          "target": "CONTENT",
+          "kind": "AUTHOR",
+          "sourceId": "901"
+        },
+        {
+          "target": "MATERIAL_VALUE",
+          "kind": "MATERIAL",
+          "sourceId": "7002",
+          "fileName": "단가표.xlsx",
+          "location": "2행",
+          "date": "2026-11-03"
+        }
+      ]
+    },
+    {
+      "questionId": "802",
+      "title": "정산 주기",
+      "value": "매월 말일",
+      "citations": [
+        {
+          "target": "CONTENT",
+          "kind": "MATERIAL",
+          "sourceId": "7003",
+          "fileName": "단가표.xlsx",
+          "location": "5행",
+          "date": "2026-11-03"
+        }
+      ]
+    }
+  ]
+}
