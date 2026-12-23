@@ -4,6 +4,7 @@ package com.nagalge.global.security;
  * runId: AI 실행 한 번의 번호. AI 서버가 보내는 conversationId 와 같아야 한다 */
 public record RunScope(String action, String companyId, String handoverId, String documentId, String runId) {
     public static final String FIND_EVIDENCE = "find_evidence";
+    public static final String FIND_APPROVED_EVIDENCE = "find_approved_evidence";
 
     public boolean allows(String action, String companyId, String handoverId, String runId) {
         return this.action.equals(action) && this.companyId.equals(companyId)
