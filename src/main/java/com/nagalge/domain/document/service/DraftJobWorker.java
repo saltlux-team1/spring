@@ -22,11 +22,10 @@ import tools.jackson.databind.ObjectMapper;
 import java.time.Duration;
 import java.util.List;
 import java.util.Optional;
-import java.util.function.Function;
 
 @Service
 @RequiredArgsConstructor
-@ConditionalOnProperty(name = "nagalge.ai.base-url")
+@ConditionalOnProperty(name = "nagalge.ai.draft-enabled", havingValue = "true")
 public class DraftJobWorker {
     private final DraftJobRepository jobs;
     private final JdbcClient jdbc;
@@ -35,11 +34,11 @@ public class DraftJobWorker {
 
     /** 초안작성작업 한 건을 가져와 IAPI-004를 호출하고, 저장에 필요한 실행 정보와 응답을 돌려준다. */
     @Transactional(propagation = Propagation.NOT_SUPPORTED)
-    public Optional<DraftRun> runNext(Duration leaseDuration, Function<ClaimedDraftJob, String> issueRunScope) {
-        return jobs.claimNext(leaseDuration).flatMap(job -> run(job, issueRunScope));
+    public Optional<DraftRun> runNext(Duration leaseDuration) {
+        return jobs.claimNext(leaseDuration).flatMap(this::run);
     }
 
-    private Optional<DraftRun> run(ClaimedDraftJob job, Function<ClaimedDraftJob, String> issueRunScope) {
+    private Optional<DraftRun> run(ClaimedDraftJob job) {
         var payload = jdbc.sql("""
                         select j.payload::text from jobs j
                         join handovers h on h.company_id = j.company_id and h.id = j.handover_id
@@ -75,15 +74,9 @@ public class DraftJobWorker {
 
         var scope = new Scope(Long.toString(job.companyId()), Long.toString(job.handoverId()));
         var request = new DraftRequest(scope, input.questions(), input.confirmedValues());
-        String runScope = issueRunScope.apply(job);
-        if (runScope == null || runScope.isBlank()) {
-            jobs.recordFailure(job.id(), job.leaseToken(), "DRAFT_RUN_SCOPE_MISSING", false);
-            return Optional.empty();
-        }
-
         String traceId = "draft-" + job.id() + "-" + job.attempts();
         try {
-            return Optional.of(new DraftRun(job, ai.writeDraft(request, runScope, traceId)));
+            return Optional.of(new DraftRun(job, ai.writeDraft(request, traceId)));
         } catch (RestClientResponseException ex) {
             int status = ex.getStatusCode().value();
             boolean retryable = status == 408 || status == 429 || ex.getStatusCode().is5xxServerError();
