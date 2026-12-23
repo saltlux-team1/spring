@@ -7,6 +7,7 @@ import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.
 import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.status;
 
 import com.nagalge.domain.knowledge.repository.EvidenceRepository;
+import com.nagalge.global.security.RunScopes;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
 import org.springframework.beans.factory.annotation.Autowired;
@@ -35,6 +36,7 @@ class EvidenceSearchIntegrationTest {
     @Autowired ObjectMapper json;
     @Autowired JdbcTemplate jdbc;
     @Autowired EvidenceRepository evidence;
+    @Autowired RunScopes runScopes;
 
     private long companyA, companyB, handover1, handover2, handoverB, material1;
 
@@ -150,6 +152,34 @@ class EvidenceSearchIntegrationTest {
     }
 
     @Test
+    void 서명이_없거나_바뀐_실행_범위면_401() throws Exception {
+        String token = runScopes.forEvidence(String.valueOf(companyA), String.valueOf(handover1), "1", "c1");
+        for (String wrong : List.of("test", token + "0")) {
+            mvc.perform(search(wrong, body(companyA, handover1, "정답", 5)))
+                    .andExpect(status().isUnauthorized())
+                    .andExpect(jsonPath("$.businessCode").value("RUN_SCOPE_INVALID"));
+        }
+    }
+
+    @Test
+    void 실행_범위와_다른_건이나_회사를_찾으면_403() throws Exception {
+        String token = runScopes.forEvidence(String.valueOf(companyA), String.valueOf(handover1), "1", "c1");
+        for (String other : List.of(body(companyA, handover2, "정답", 5), body(companyB, handoverB, "정답", 5))) {
+            mvc.perform(search(token, other))
+                    .andExpect(status().isForbidden())
+                    .andExpect(jsonPath("$.businessCode").value("GRAPH_SCOPE_MISMATCH"));
+        }
+    }
+
+    @Test
+    void 다른_실행의_실행_범위면_403() throws Exception {
+        String token = runScopes.forEvidence(String.valueOf(companyA), String.valueOf(handover1), "1", "c2");
+        mvc.perform(search(token, body(companyA, handover1, "정답", 5)))
+                .andExpect(status().isForbidden())
+                .andExpect(jsonPath("$.businessCode").value("GRAPH_SCOPE_MISMATCH"));
+    }
+
+    @Test
     void 다른_회사의_건이면_403() throws Exception {
         mvc.perform(search(body(companyB, handover1, "정답", 5)))
                 .andExpect(status().isForbidden())
@@ -173,10 +203,17 @@ class EvidenceSearchIntegrationTest {
 
     // ---- 요청 ----
 
+    /** 본문의 회사·건과 같은 실행 범위로 찾는다 */
     private MockHttpServletRequestBuilder search(String body) {
+        var scope = json.readTree(body).get("scope");
+        return search(runScopes.forEvidence(
+                scope.get("companyId").asString(), scope.get("handoverId").asString(), "1", "c1"), body);
+    }
+
+    private MockHttpServletRequestBuilder search(String runScope, String body) {
         return post(URL)
                 .header("Authorization", "Bearer " + TOKEN)
-                .header("X-Run-Scope", "test")
+                .header("X-Run-Scope", runScope)
                 .contentType(MediaType.APPLICATION_JSON)
                 .content(body);
     }
