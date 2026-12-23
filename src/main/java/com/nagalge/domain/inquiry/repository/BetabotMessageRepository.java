@@ -10,11 +10,16 @@ import java.util.UUID;
 
 public interface BetabotMessageRepository extends JpaRepository<BetabotMessage, Long> {
 
-    BetabotMessage findByHandoverIdAndMemberIdAndClientQuestionId(Long handoverId, Long memberId, UUID clientQuestionId);
+    BetabotMessage findByHandoverIdAndMemberIdAndClientQuestionId(
+            Long handoverId,
+            Long memberId,
+            UUID clientQuestionId
+    );
 
     /* 본인 대화의 최근 질문과 답 (최신순) */
     List<BetabotMessage> findTop6ByHandoverIdAndMemberIdAndResultOrderByAskedAtDescIdDesc(
-            Long handoverId, Long memberId, String result);
+            Long handoverId, Long memberId, String result
+    );
 
     /* 최신 승인본. 없으면 null */
     @Query(value = """
