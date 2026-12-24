@@ -1,5 +1,6 @@
 package com.nagalge.domain.inquiry.entity;
 
+import com.nagalge.domain.knowledge.dto.EvidenceDto.EvidenceRef;
 import jakarta.persistence.*;
 import lombok.AccessLevel;
 import lombok.Getter;
@@ -54,8 +55,8 @@ public class BetabotMessage {
         this.responseMs = responseMs;
     }
 
-    public void addEvidence(int no, Long chunkId) {
-        evidences.add(new BetabotEvidence(this, no, chunkId));
+    public void addEvidence(int no, EvidenceRef ref) {
+        evidences.add(new BetabotEvidence(this, no, ref));
     }
 
     public boolean failed() {

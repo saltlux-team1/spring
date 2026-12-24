@@ -1,5 +1,7 @@
 package com.nagalge.domain.knowledge.dto;
 
+import com.fasterxml.jackson.annotation.JsonUnwrapped;
+import com.nagalge.global.response.ErrorResponse;
 import jakarta.validation.Valid;
 import jakarta.validation.constraints.*;
 
@@ -28,7 +30,7 @@ public class EvidenceDto {
         }
     }
 
-    /* 근거 종류. 지금은 chunk 만 돌려준다 (approved_item 은 승인본이 생긴 뒤) */
+    /* approved_item의 ID는 승인본에 들어 있는 건 양식 문항의 ID다. */
     public enum EvidenceKind {
         chunk, approved_item
     }
@@ -62,4 +64,10 @@ public class EvidenceDto {
     ) {}
 
     public record Response(List<Candidate> candidates) {}
+
+    /* 공통 오류 응답에 retryable 필드만 더한다 */
+    public record Error(
+            @JsonUnwrapped ErrorResponse error,
+            boolean retryable   // 같은 요청을 다시 보내면 될 수 있는지
+    ) {}
 }

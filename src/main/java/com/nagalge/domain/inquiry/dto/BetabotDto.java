@@ -16,6 +16,8 @@ public class BetabotDto {
 
     public record Answer(Message message) {}
 
+    public record Messages(List<Message> items) {}
+
     public record Message(
             String id,
             String question,
@@ -27,7 +29,7 @@ public class BetabotDto {
             String inquiryId                    // 이 답에서 보낸 문의. 없으면 null
     ) {}
 
-    /* 지금은 자료 조각(chunk)만 있다. label 예: 단가표.xlsx > 2행 */
+    /* 예: 자료 조각 "단가표.xlsx > 2행", 승인본 항목 "승인본 > 정산 주기" */
     public record Evidence(int no, String kind, String label) {}
 
     /* 근거끼리 값이 다를 때, 답에 쓰지 않은 다른 값 */

@@ -2,11 +2,16 @@ package com.nagalge.domain.knowledge;
 
 import static org.assertj.core.api.Assertions.assertThat;
 import static org.hamcrest.Matchers.*;
+import static org.mockito.ArgumentMatchers.anyInt;
+import static org.mockito.ArgumentMatchers.anyLong;
+import static org.mockito.ArgumentMatchers.anyString;
+import static org.mockito.Mockito.doThrow;
 import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.post;
 import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.jsonPath;
 import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.status;
 
 import com.nagalge.domain.knowledge.repository.EvidenceRepository;
+import com.nagalge.domain.knowledge.service.Bm25Index;
 import com.nagalge.global.security.RunScopes;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
@@ -15,11 +20,15 @@ import org.springframework.boot.test.context.SpringBootTest;
 import org.springframework.boot.webmvc.test.autoconfigure.AutoConfigureMockMvc;
 import org.springframework.http.MediaType;
 import org.springframework.jdbc.core.JdbcTemplate;
+import org.springframework.test.context.bean.override.mockito.MockitoSpyBean;
 import org.springframework.test.web.servlet.MockMvc;
 import org.springframework.test.web.servlet.request.MockHttpServletRequestBuilder;
+import org.springframework.transaction.annotation.Transactional;
 
 import tools.jackson.databind.ObjectMapper;
 
+import java.io.IOException;
+import java.io.UncheckedIOException;
 import java.util.*;
 import java.util.stream.Collectors;
 import java.util.stream.IntStream;
@@ -37,6 +46,7 @@ class EvidenceSearchIntegrationTest {
     @Autowired JdbcTemplate jdbc;
     @Autowired EvidenceRepository evidence;
     @Autowired RunScopes runScopes;
+    @MockitoSpyBean Bm25Index bm25Index;
 
     private long companyA, companyB, handover1, handover2, handoverB, material1;
 
@@ -195,9 +205,65 @@ class EvidenceSearchIntegrationTest {
     }
 
     @Test
+    @Transactional  // 기한이 지난 건이 DB 에 남으면 자동 종료 테스트에 걸린다
+    void 기한이_지난_건이면_409() throws Exception {
+        jdbc.update("update handovers set close_due_at = now() - interval '1 second' where id = ?", handover1);
+
+        mvc.perform(search(body(companyA, handover1, "정답", 5)))
+                .andExpect(status().isConflict())
+                .andExpect(jsonPath("$.statusCode").value(409))
+                .andExpect(jsonPath("$.businessCode").value("HANDOVER_UNAVAILABLE"))
+                .andExpect(jsonPath("$.message").value("건이 종료되어 실행을 멈췄어요."))
+                .andExpect(jsonPath("$.traceId").isString())
+                .andExpect(jsonPath("$.retryable").value(false))
+                .andExpect(jsonPath("$.errors").doesNotExist());
+    }
+
+    @Test
+    void 회사나_건_번호가_없으면_422() throws Exception {
+        String token = runScopes.forEvidence(String.valueOf(companyA), String.valueOf(handover1), "1", "c1");
+        Map<String, Object> noHandover = Map.of("scope", Map.of("companyId", String.valueOf(companyA)),
+                "conversationId", "c1", "queryText", "정답", "queryVector", vector(1), "limit", 5);
+        Map<String, Object> noScope = Map.of(
+                "conversationId", "c1", "queryText", "정답", "queryVector", vector(1), "limit", 5);
+
+        mvc.perform(search(token, json.writeValueAsString(noHandover)))
+                .andExpect(status().isUnprocessableContent())
+                .andExpect(jsonPath("$.businessCode").value("GRAPH_SCOPE_REQUIRED"))
+                .andExpect(jsonPath("$.retryable").value(false))
+                .andExpect(jsonPath("$.errors[0].field").value("scope.handoverId"))
+                .andExpect(jsonPath("$.errors[0].reason").value("required"));
+        mvc.perform(search(token, json.writeValueAsString(noScope)))
+                .andExpect(status().isUnprocessableContent())
+                .andExpect(jsonPath("$.businessCode").value("GRAPH_SCOPE_REQUIRED"));
+    }
+
+    @Test
+    void 본문이_JSON이_아니면_422() throws Exception {
+        String token = runScopes.forEvidence(String.valueOf(companyA), String.valueOf(handover1), "1", "c1");
+
+        mvc.perform(search(token, "{"))
+                .andExpect(status().isUnprocessableContent())
+                .andExpect(jsonPath("$.businessCode").value("INVALID_REQUEST"))
+                .andExpect(jsonPath("$.retryable").value(false));
+    }
+
+    @Test
+    void 저장소를_읽지_못하면_다시_시도할_수_있는_503() throws Exception {
+        doThrow(new UncheckedIOException(new IOException("test")))
+                .when(bm25Index).search(anyLong(), anyLong(), anyString(), anyInt());
+
+        mvc.perform(search(body(companyA, handover1, "정답", 5)))
+                .andExpect(status().isServiceUnavailable())
+                .andExpect(jsonPath("$.businessCode").value("EVIDENCE_STORE_UNAVAILABLE"))
+                .andExpect(jsonPath("$.retryable").value(true));
+    }
+
+    @Test
     void 벡터_차원이_틀리면_422() throws Exception {
         mvc.perform(search(body(companyA, handover1, "정답", List.of(1.0f, 0.0f), 5)))
                 .andExpect(status().isUnprocessableContent())
+                .andExpect(jsonPath("$.businessCode").value("INVALID_REQUEST"))
                 .andExpect(jsonPath("$.errors[0].field").value("queryVector"));
     }
 

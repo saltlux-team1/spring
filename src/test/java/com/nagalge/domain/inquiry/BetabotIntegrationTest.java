@@ -1,17 +1,31 @@
 package com.nagalge.domain.inquiry;
 
 import static org.junit.jupiter.api.Assertions.*;
+import static org.mockito.ArgumentMatchers.*;
+import static org.mockito.Mockito.*;
+import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.get;
 import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.post;
 import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.*;
 
 import com.nagalge.domain.account.entity.Member;
 import com.nagalge.domain.account.repository.CompanyRepository;
 import com.nagalge.domain.account.service.AccountService;
+import com.nagalge.domain.knowledge.dto.EvidenceDto.*;
+import com.nagalge.domain.knowledge.dto.GraphApprovalSnapshot;
+import com.nagalge.domain.knowledge.dto.GraphApprovalSnapshot.Citation;
+import com.nagalge.domain.knowledge.dto.GraphApprovalSnapshot.Item;
+import com.nagalge.domain.knowledge.dto.GraphApprovalSnapshot.Kind;
+import com.nagalge.domain.knowledge.dto.GraphApprovalSnapshot.Target;
+import com.nagalge.domain.knowledge.dto.GraphExtractionRequest;
+import com.nagalge.domain.knowledge.service.ApprovedEvidenceService;
+import com.nagalge.domain.knowledge.service.ApprovedEvidenceService.ApprovedCandidate;
+import com.nagalge.domain.knowledge.service.GraphApprovalService;
 import com.nagalge.global.security.RunScope;
 import com.nagalge.global.security.RunScopes;
 import com.sun.net.httpserver.HttpServer;
 import jakarta.servlet.http.Cookie;
 import org.junit.jupiter.api.*;
+import org.junit.jupiter.api.condition.EnabledIfEnvironmentVariable;
 import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.boot.test.context.SpringBootTest;
 import org.springframework.boot.webmvc.test.autoconfigure.AutoConfigureMockMvc;
@@ -19,6 +33,7 @@ import org.springframework.http.MediaType;
 import org.springframework.jdbc.core.JdbcTemplate;
 import org.springframework.test.context.DynamicPropertyRegistry;
 import org.springframework.test.context.DynamicPropertySource;
+import org.springframework.test.context.bean.override.mockito.MockitoSpyBean;
 import org.springframework.test.web.servlet.MockMvc;
 import org.springframework.test.web.servlet.ResultActions;
 import tools.jackson.databind.JsonNode;
@@ -29,7 +44,7 @@ import java.nio.charset.StandardCharsets;
 import java.util.*;
 import java.util.concurrent.*;
 
-/* API-045 베타봇에 묻기. AI 서버는 약속한 응답만 돌려주는 가짜 HTTP 서버를 쓴다 */
+/* API-044 베타봇 대화 보기, API-045 베타봇에 묻기. AI 서버는 약속한 응답만 돌려주는 가짜 HTTP 서버를 쓴다 */
 @SpringBootTest(properties = {"nagalge.internal.backend-service-token=test-backend", "nagalge.ai.timeout=1s"})
 @AutoConfigureMockMvc
 class BetabotIntegrationTest {
@@ -46,6 +61,8 @@ class BetabotIntegrationTest {
     @Autowired AccountService accounts;
     @Autowired CompanyRepository companies;
     @Autowired RunScopes runScopes;
+    @Autowired GraphApprovalService graph;
+    @MockitoSpyBean ApprovedEvidenceService approved;
 
     private long company, handover, chunk1, chunk2, otherChunk;
     private Member supervisor, successor;
@@ -109,12 +126,15 @@ class BetabotIntegrationTest {
         long other = handover();
         otherChunk = chunk(other, material(other), 1);
 
+        doReturn(Map.of(chunkRef(chunk1), allowedChunk(chunk1, "1행"),
+                chunkRef(chunk2), allowedChunk(chunk2, "2행")))
+                .when(approved).find(eq(company), eq(handover), anyLong());
         reply("answered", "1,200원이에요.", List.of(chunk1), List.of());
     }
 
     @Test
     void 답과_근거를_저장하고_돌려준다() throws Exception {
-        reply("answered", "1,200원이에요.", List.of(chunk1, otherChunk, chunk1),
+        reply("answered", "1,200원이에요.", List.of(chunk1, chunk1),
                 List.of(Map.of("value", "1,100원", "evidence", refs(List.of(chunk2)))));
         ask(cookie, handover, UUID.randomUUID(), "단가가 얼마예요?")
                 .andExpect(status().isCreated())
@@ -122,7 +142,7 @@ class BetabotIntegrationTest {
                 .andExpect(jsonPath("$.message.question").value("단가가 얼마예요?"))
                 .andExpect(jsonPath("$.message.result").value("answered"))
                 .andExpect(jsonPath("$.message.answer").value("1,200원이에요."))
-                .andExpect(jsonPath("$.message.evidences.length()").value(1))   // 다른 건의 조각과 중복은 빠진다
+                .andExpect(jsonPath("$.message.evidences.length()").value(1))
                 .andExpect(jsonPath("$.message.evidences[0].no").value(1))
                 .andExpect(jsonPath("$.message.evidences[0].kind").value("chunk"))
                 .andExpect(jsonPath("$.message.evidences[0].label").value("단가표.xlsx > 1행"))
@@ -137,7 +157,7 @@ class BetabotIntegrationTest {
         assertEquals(0, sent.at("/history").size());
         assertEquals("Bearer test-backend", headers.getFirst().get("Authorization"));
         RunScope scope = runScopes.verify(headers.getFirst().get("X-Run-Scope"));
-        assertTrue(scope.allows(RunScope.FIND_EVIDENCE, String.valueOf(company), String.valueOf(handover),
+        assertTrue(scope.allows(RunScope.FIND_APPROVED_EVIDENCE, String.valueOf(company), String.valueOf(handover),
                 "run-beta-" + handover + "-" + headers.getFirst().get("X-Trace-Id")));
         assertEquals(1, count("handover_documents where handover_id = " + handover + " and id = " + scope.documentId()));
         assertEquals(32, headers.getFirst().get("X-Trace-Id").length());
@@ -198,7 +218,7 @@ class BetabotIntegrationTest {
         expect(ask(login(stranger), handover, UUID.randomUUID(), "질문"), 404, "NOT_FOUND");
         expect(ask(cookie, 999_999_999L, UUID.randomUUID(), "질문"), 404, "NOT_FOUND");
         expect(ask(cookie, handover(false), UUID.randomUUID(), "질문"), 409, "NOT_PUBLISHED");
-        jdbc.update("update handovers set close_due_at = now() where id = ?", handover);
+        jdbc.update("update handovers set close_due_at = now() - interval '1 second' where id = ?", handover);
         expect(ask(cookie, handover, UUID.randomUUID(), "질문"), 404, "NOT_FOUND");
         assertEquals(0, requests.size());
     }
@@ -282,7 +302,236 @@ class BetabotIntegrationTest {
         assertEquals(0, count("betabot_messages"));
     }
 
+    @Test
+    void 본인의_대화를_오래된_순으로_본다() throws Exception {
+        list(cookie, handover)
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$.items.length()").value(0));
+
+        reply("answered", "1,200원이에요.", List.of(chunk2, chunk1), List.of());
+        ask(cookie, handover, UUID.randomUUID(), "질문1").andExpect(status().isCreated());
+
+        aiStatus = 503;
+        aiBody = json.writeValueAsString(Map.of("businessCode", "AI_UNAVAILABLE"));
+        expect(ask(cookie, handover, UUID.randomUUID(), "장애"), 503, "AI_UNAVAILABLE");
+
+        reply("unknown", null, List.of(), List.of());
+        ask(cookie, handover, UUID.randomUUID(), "질문2").andExpect(status().isCreated());
+
+        // 다른 회원의 대화와 문의
+        long first = jdbc.queryForObject(
+                "select id from betabot_messages where handover_id = ? and question = '질문1'", Long.class, handover);
+        jdbc.update("""
+                insert into betabot_messages
+                    (company_id, handover_id, member_id, document_id, client_question_id, question, result)
+                select company_id, handover_id, ?, document_id, gen_random_uuid(), '남의 질문', 'unknown'
+                  from betabot_messages where id = ?
+                """, id(supervisor), first);
+        long inquiry = jdbc.queryForObject("""
+                insert into inquiries (company_id, handover_id, message_id, sender_id, content, status)
+                values (?, ?, ?, ?, '문의', 'sent') returning id
+                """, Long.class, company, handover, first, id(successor));
+
+        list(cookie, handover)
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$.items.length()").value(2))
+                .andExpect(jsonPath("$.items[0].id").value(String.valueOf(first)))
+                .andExpect(jsonPath("$.items[0].question").value("질문1"))
+                .andExpect(jsonPath("$.items[0].answer").value("1,200원이에요."))
+                .andExpect(jsonPath("$.items[0].evidences.length()").value(2))
+                .andExpect(jsonPath("$.items[0].evidences[0].no").value(1))
+                .andExpect(jsonPath("$.items[0].evidences[0].label").value("단가표.xlsx > 2행"))
+                .andExpect(jsonPath("$.items[0].evidences[1].label").value("단가표.xlsx > 1행"))
+                .andExpect(jsonPath("$.items[0].conflicts.length()").value(0))
+                .andExpect(jsonPath("$.items[0].askedAt").value(org.hamcrest.Matchers.endsWith("+09:00")))
+                .andExpect(jsonPath("$.items[0].inquiryId").value(String.valueOf(inquiry)))
+                .andExpect(jsonPath("$.items[1].question").value("질문2"))
+                .andExpect(jsonPath("$.items[1].result").value("unknown"))
+                .andExpect(jsonPath("$.items[1].inquiryId").value(org.hamcrest.Matchers.nullValue()));
+    }
+
+    @Test
+    void 공개된_건의_후임자만_대화를_볼_수_있다() throws Exception {
+        expect(list(null, handover), 401, "UNAUTHENTICATED");
+        expect(list(login(supervisor), handover), 403, "FORBIDDEN");
+
+        var stranger = member(companies.save(new Member.Company("다른 회사")));
+        expect(list(login(stranger), handover), 404, "NOT_FOUND");
+        expect(list(cookie, "abc"), 404, "NOT_FOUND");
+        expect(list(cookie, handover(false)), 409, "NOT_PUBLISHED");
+
+        jdbc.update("update handovers set close_due_at = now() - interval '1 second' where id = ?", handover);
+        expect(list(cookie, handover), 404, "NOT_FOUND");
+    }
+
+    @Test
+    void 대화_보기는_답마다_그때의_승인본으로_근거를_보여준다() throws Exception {
+        long question = jdbc.queryForObject("""
+                insert into handover_questions (company_id, handover_id, section_order, section_name, question_order,
+                    question_text, is_required) values (?, ?, 1, '정산', 1, '한빛상사 단가', true) returning id
+                """, Long.class, company, handover);
+        long v1 = jdbc.queryForObject(
+                "select id from handover_documents where handover_id = ?", Long.class, handover);
+        var item = new EvidenceRef(EvidenceKind.approved_item, Long.toString(question));
+        doReturn(Map.of(item, new ApprovedCandidate(new Candidate(item, "한빛상사 단가: 1,200원",
+                new Source(SourceKind.approved, null, null, null), 0, null, null, null), "승인본 > 한빛상사 단가")))
+                .when(approved).find(company, handover, v1);
+
+        replyWithRefs("answered", "1,200원", List.of(
+                Map.of("kind", "approved_item", "id", Long.toString(question))), List.of());
+        ask(cookie, handover, UUID.randomUUID(), "질문1").andExpect(status().isCreated());
+        ask(cookie, handover, UUID.randomUUID(), "질문2").andExpect(status().isCreated());
+
+        // 문의 답변으로 새 승인본이 생긴 뒤의 답
+        long v2 = newVersion();
+        doReturn(Map.of(chunkRef(chunk1), allowedChunk(chunk1, "1행"))).when(approved).find(company, handover, v2);
+        reply("answered", "새 답", List.of(chunk1), List.of());
+        ask(cookie, handover, UUID.randomUUID(), "질문3").andExpect(status().isCreated());
+
+        clearInvocations(approved);
+        list(cookie, handover)
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$.items.length()").value(3))
+                .andExpect(jsonPath("$.items[0].answer").value("1,200원"))
+                .andExpect(jsonPath("$.items[0].evidences[0].kind").value("approved_item"))
+                .andExpect(jsonPath("$.items[0].evidences[0].label").value("승인본 > 한빛상사 단가"))
+                .andExpect(jsonPath("$.items[1].evidences[0].kind").value("approved_item"))
+                .andExpect(jsonPath("$.items[2].answer").value("새 답"))
+                .andExpect(jsonPath("$.items[2].evidences[0].label").value("단가표.xlsx > 1행"));
+        verify(approved, times(1)).find(company, handover, v1);
+        verify(approved, times(1)).find(company, handover, v2);
+    }
+
+    @Test
+    @EnabledIfEnvironmentVariable(named = "NEO4J_TEST_URI", matches = ".+")
+    void 공개된_승인본_답변과_출처만_검색하고_저장한다() throws Exception {
+        long question = linkApproval(true);
+        UUID key = UUID.randomUUID();
+        replyWithRefs("answered", "1,200원", List.of(
+                Map.of("kind", "approved_item", "id", Long.toString(question)),
+                Map.of("kind", "chunk", "id", Long.toString(chunk1))), List.of());
+        var search = new CompletableFuture<JsonNode>();
+        beforeReply = () -> search.complete(findEvidence("단가"));
+
+        var first = ask(cookie, handover, key, "단가")
+                .andExpect(status().isCreated())
+                .andExpect(jsonPath("$.message.answer").value("1,200원"))
+                .andExpect(jsonPath("$.message.evidences[0].kind").value("approved_item"))
+                .andExpect(jsonPath("$.message.evidences[0].label").value("승인본 > 한빛상사 단가"))
+                .andExpect(jsonPath("$.message.evidences[1].label").value("단가표.xlsx > 1행"))
+                .andReturn().getResponse().getContentAsString();
+        var hits = new HashMap<String, JsonNode>();
+        search.get(2, TimeUnit.SECONDS).path("candidates").forEach(hit ->
+                hits.put(hit.at("/evidence/kind").asString() + ":" + hit.at("/evidence/id").asString(), hit));
+        assertEquals(Set.of("approved_item:" + question, "chunk:" + chunk1), hits.keySet());
+        assertTrue(hits.get("approved_item:" + question).path("text").asString().contains("1,200원"));
+        assertEquals("1행", hits.get("chunk:" + chunk1).at("/source/location").asString());
+        assertEquals(1, count("betabot_evidences where question_id = " + question));
+        assertEquals(1, count("betabot_evidences where chunk_id = " + chunk1));
+
+        var replay = ask(cookie, handover, key, "단가").andExpect(status().isCreated())
+                .andReturn().getResponse().getContentAsString();
+        assertEquals(json.readTree(first), json.readTree(replay));
+        assertEquals(1, requests.size());
+    }
+
+    @Test
+    @EnabledIfEnvironmentVariable(named = "NEO4J_TEST_URI", matches = ".+")
+    void 비교용_출처를_섞은_AI_응답은_모름으로_저장한다() throws Exception {
+        linkApproval(true);
+        reply("answered", "비교용 자료값", List.of(chunk1, chunk2), List.of());
+        ask(cookie, handover, UUID.randomUUID(), "단가")
+                .andExpect(status().isCreated())
+                .andExpect(jsonPath("$.message.result").value("unknown"))
+                .andExpect(jsonPath("$.message.evidences.length()").value(0));
+        assertEquals(0, count("betabot_evidences"));
+    }
+
+    @Test
+    @EnabledIfEnvironmentVariable(named = "NEO4J_TEST_URI", matches = ".+")
+    void 미공개_리비전에서는_다른_승인_리비전이나_자료로_대체하지_않는다() throws Exception {
+        linkApproval(false);
+        var search = new CompletableFuture<JsonNode>();
+        beforeReply = () -> search.complete(findEvidence("단가"));
+        ask(cookie, handover, UUID.randomUUID(), "단가")
+                .andExpect(status().isCreated())
+                .andExpect(jsonPath("$.message.result").value("unknown"))
+                .andExpect(jsonPath("$.message.evidences.length()").value(0));
+        assertEquals(0, search.get(2, TimeUnit.SECONDS).path("candidates").size());
+    }
+
+    /* 문의 답변으로 생긴 두 번째 승인본 */
+    private long newVersion() {
+        long inquiry = jdbc.queryForObject("""
+                insert into inquiries (company_id, handover_id, message_id, sender_id, content, status)
+                select company_id, handover_id, id, member_id, '문의', 'sent' from betabot_messages
+                 where handover_id = ? order by id limit 1 returning id
+                """, Long.class, handover);
+
+        return jdbc.queryForObject("""
+                insert into handover_documents (company_id, handover_id, version_no, inquiry_id, content)
+                values (?, ?, 2, ?, '{}') returning id
+                """, Long.class, company, handover, inquiry);
+    }
+
+    private long linkApproval(boolean publish) {
+        UUID revision = UUID.randomUUID();
+        handover = handover(true, revision);
+        long material = material(handover);
+        chunk1 = chunk(handover, material, 1);
+        chunk2 = chunk(handover, material, 2);
+        reply("answered", "1,200원이에요.", List.of(chunk1), List.of());
+        doCallRealMethod().when(approved).find(eq(company), eq(handover), anyLong());
+        long question = jdbc.queryForObject("""
+                insert into handover_questions (company_id, handover_id, section_order, section_name, question_order,
+                    question_text, is_required) values (?, ?, 1, '정산', 1, '한빛상사 단가', true) returning id
+                """, Long.class, company, handover);
+        var scope = new GraphExtractionRequest.Scope(Long.toString(company), Long.toString(handover));
+        var snapshot = new GraphApprovalSnapshot(List.of(new Item(Long.toString(question),
+                "한빛상사 단가", "1,200원", "1,100원", List.of(
+                new Citation(Target.CONTENT, Kind.MATERIAL, Long.toString(chunk1), "단가표.xlsx", "1행", null),
+                new Citation(Target.MATERIAL_VALUE, Kind.MATERIAL, Long.toString(chunk2), "단가표.xlsx", "2행", null)))));
+        graph.prepare(scope, revision, snapshot);
+        UUID publishedRevision = publish ? revision : UUID.randomUUID();
+        if (!publish) graph.prepare(scope, publishedRevision, snapshot);
+        graph.publish(scope, publishedRevision);
+        return question;
+    }
+
+    private JsonNode findEvidence(String query) {
+        try {
+            String token = headers.getLast().get("X-Run-Scope");
+            var scope = runScopes.verify(token);
+            var body = Map.of("scope", Map.of("companyId", scope.companyId(), "handoverId", scope.handoverId()),
+                    "conversationId", scope.runId(), "queryText", query,
+                    "queryVector", Collections.nCopies(3072, 0), "limit", 20);
+            return json.readTree(mvc.perform(post("/internal/v1/evidence-searches")
+                            .header("Authorization", "Bearer test-token").header("X-Run-Scope", token)
+                            .contentType(MediaType.APPLICATION_JSON).content(json.writeValueAsString(body)))
+                    .andExpect(status().isOk()).andReturn().getResponse().getContentAsString());
+        } catch (Exception e) {
+            throw new IllegalStateException(e);
+        }
+    }
+
+    private static EvidenceRef chunkRef(long id) {
+        return new EvidenceRef(EvidenceKind.chunk, Long.toString(id));
+    }
+
+    private static ApprovedCandidate allowedChunk(long id, String location) {
+        return new ApprovedCandidate(new Candidate(chunkRef(id), "한빛상사 단가",
+                new Source(SourceKind.material, "단가표.xlsx", location, null), 0, null, null, null),
+                "단가표.xlsx > " + location);
+    }
+
     // ---- 요청과 가짜 응답 ----
+
+    private ResultActions list(Cookie session, Object handoverId) throws Exception {
+        var request = get("/api/v1/handovers/" + handoverId + "/betabot/messages");
+        if (session != null) request.cookie(session);
+
+        return mvc.perform(request);
+    }
 
     private ResultActions ask(Cookie session, long handoverId, UUID key, String question) throws Exception {
         Map<String, Object> body = new HashMap<>(Map.of("question", question));
@@ -298,11 +547,16 @@ class BetabotIntegrationTest {
     }
 
     private void reply(String verdict, String answer, List<Long> evidence, List<Object> conflicts) {
+        replyWithRefs(verdict, answer, refs(evidence), conflicts);
+    }
+
+    private void replyWithRefs(String verdict, String answer, List<Map<String, String>> evidence,
+                               List<Object> conflicts) {
         Map<String, Object> body = new HashMap<>();
         body.put("conversationId", "run-1");
         body.put("verdict", verdict);
         body.put("answer", answer);
-        body.put("evidence", refs(evidence));
+        body.put("evidence", evidence);
         body.put("conflicts", conflicts);
         Map<String, Object> call = new HashMap<>(Map.of(
                 "callRef", "c1", "purpose", "beta_answer", "model", "m", "promptVersion", "beta-1",
@@ -370,6 +624,10 @@ class BetabotIntegrationTest {
 
     /* 상급자와 후임자가 있는 건. published 면 승인되어 공개된 상태 */
     private long handover(boolean published) {
+        return handover(published, null);
+    }
+
+    private long handover(boolean published, UUID graphRevision) {
         long id = jdbc.queryForObject("""
                 insert into handovers (company_id, request_key, status, material_status, first_approved_at, close_due_at)
                 values (?, gen_random_uuid(), ?, 'ready', case when ? then now() end,
@@ -391,9 +649,9 @@ class BetabotIntegrationTest {
                 values (?, ?, 1, '{}', 'approved', ?) returning id
                 """, Long.class, company, id, id(supervisor));
         jdbc.update("""
-                insert into handover_documents (company_id, handover_id, version_no, approval_request_id, content)
-                values (?, ?, 1, ?, '{}')
-                """, company, id, approval);
+                insert into handover_documents (company_id, handover_id, version_no, approval_request_id, content,
+                    graph_revision) values (?, ?, 1, ?, '{}', ?)
+                """, company, id, approval, graphRevision);
         return id;
     }
 
