@@ -18,6 +18,10 @@ public class GoldenSetDto {
     public record Row(String purpose, String question, String expectedAnswer,
                       String requiredFacts, String optionalFacts, String evidenceSpans) {}
 
+    /** 검증을 마친 API-053 수정 내용. baseUpdatedAt 은 고치기 전에 읽은 마지막 변경 시각이다 */
+    public record Edit(String question, String expectedAnswer, String requiredFacts, String optionalFacts,
+                       String evidenceSpans, OffsetDateTime baseUpdatedAt) {}
+
     /** API-051 응답: 저장한 용도별 문항 수 */
     public record UploadResponse(int devCount, int testCount) {}
 
