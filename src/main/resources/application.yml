@@ -75,12 +75,14 @@ nagalge:
     backend-service-token: ${BACKEND_SERVICE_TOKEN:}
     # X-Run-Scope 서명 키. Spring 만 알고 있어야 한다
     run-scope-secret: ${RUN_SCOPE_SECRET:}
+    graph-extraction-scope-secret: ${GRAPH_EXTRACTION_SCOPE_SECRET:}
   ai:
     base-url: ${AI_SERVER_URL:http://localhost:8000}
     timeout: 10s   # AI 서버의 전체 제한 시간(9초)보다 길게 둔다
   # 자료 처리 (JOB-02)
   material:
     enabled: ${MATERIAL_PROCESS_ENABLED:false}   # 자료 처리를 켤지. kordoc을 설치한 뒤 true로 바꾼다
+    graph-extraction-enabled: ${MATERIAL_GRAPH_EXTRACTION_ENABLED:false}
     chunk-size: 800      # 조각 하나의 글자 수
     chunk-overlap: 100   # 앞 조각과 겹치는 글자 수
     # 처리를 마친 원본을 지울지. 되살릴 수 없으므로 그래프 추출을 붙이고 확인한 뒤 true로 바꾼다

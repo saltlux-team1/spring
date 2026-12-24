@@ -10,12 +10,9 @@ import org.springframework.web.client.ResourceAccessException;
 import org.springframework.web.client.RestClient;
 import org.springframework.web.client.RestClientException;
 import org.springframework.web.client.RestClientResponseException;
-import tools.jackson.core.JacksonException;
-import tools.jackson.databind.JsonNode;
 import tools.jackson.databind.ObjectMapper;
 
 import java.net.http.HttpClient;
-import java.net.http.HttpTimeoutException;
 import java.time.Duration;
 import java.util.List;
 
@@ -72,35 +69,15 @@ public class EmbeddingClient {
                     .body(request)
                     .retrieve()
                     .body(Response.class);
-            if (body == null || body.vectors() == null || body.aiCalls() == null) throw invalidOutput();
+            if (body == null || body.vectors() == null || body.aiCalls() == null)
+                throw MaterialProcessException.invalidAiOutput();
             return body;
         } catch (RestClientResponseException e) {
-            throw failure(e);
+            throw MaterialProcessException.aiRejected(e, json);
         } catch (ResourceAccessException e) {
-            boolean timeout = e.getCause() instanceof HttpTimeoutException;
-            throw new MaterialProcessException(timeout ? "AI_TIMEOUT" : "AI_UNAVAILABLE", true);
+            throw MaterialProcessException.aiConnectionFailed(e);
         } catch (RestClientException e) {
-            throw invalidOutput();
+            throw MaterialProcessException.invalidAiOutput();
         }
-    }
-
-    static MaterialProcessException invalidOutput() {
-        return new MaterialProcessException("AI_OUTPUT_INVALID", true);
-    }
-
-    // 서버 간 오류는 다시 시도해도 되는지(retryable)를 함께 알려 준다
-    private MaterialProcessException failure(RestClientResponseException e) {
-        int status = e.getStatusCode().value();
-        boolean retryable = status == 408 || status == 429 || status >= 500;
-        String code = "AI_UNAVAILABLE";
-        try {
-            JsonNode body = json.readTree(e.getResponseBodyAsByteArray());
-            String given = body.path("businessCode").asString("");
-            if (given.matches("[A-Z_]{1,50}")) code = given;
-            retryable = body.path("retryable").asBoolean(retryable);
-        } catch (JacksonException ignored) {
-            // 응답이 JSON이 아니면 상태 코드로 판단한다
-        }
-        return new MaterialProcessException(code, retryable);
     }
 }

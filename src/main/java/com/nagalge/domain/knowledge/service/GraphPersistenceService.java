@@ -44,6 +44,16 @@ public class GraphPersistenceService {
     }
 
     public SaveResult saveDraft(GraphExtractionRequest request, GraphExtractionResponse response, MaterialSource material) {
+        return saveDraft(request, response, material, false);
+    }
+
+    SaveResult replaceMaterialDraft(GraphExtractionRequest request, GraphExtractionResponse response, MaterialSource material) {
+        return saveDraft(request, response, material, true);
+    }
+
+    private SaveResult saveDraft(
+            GraphExtractionRequest request, GraphExtractionResponse response, MaterialSource material, boolean replace
+    ) {
         Objects.requireNonNull(material, "material");
         var chunks = request.chunks().stream().collect(Collectors.toMap(Chunk::chunkId, chunk -> chunk));
         var questions = request.questions().stream().map(Question::questionId).collect(Collectors.toSet());
@@ -99,14 +109,26 @@ public class GraphPersistenceService {
             accepted.putIfAbsent(factId, entry);
         }
 
-        if (!accepted.isEmpty()) {
+        if (replace && !rejected.isEmpty()) {
+            return new SaveResult(0, List.copyOf(rejected));
+        }
+        if (replace || !accepted.isEmpty()) {
             var parameters = scopeParameters(request.scope());
             parameters.put("materialId", request.materialId());
             parameters.put("fileName", material.fileName());
             parameters.put("fileDate", Objects.toString(material.fileDate(), null));
             parameters.put("facts", List.copyOf(accepted.values()));
+            parameters.put("factIds", List.copyOf(accepted.keySet()));
+            parameters.put("replace", replace);
 
             driver.executableQuery("""
+                    CALL () {
+                        MATCH (prior:DraftFact {
+                            companyId: $companyId, handoverId: $handoverId, materialId: $materialId
+                        })
+                        WHERE $replace AND NOT prior.factId IN $factIds
+                        DETACH DELETE prior
+                    }
                     UNWIND $facts AS item
                     WITH item ORDER BY item.factId
                     MERGE (fact:DraftFact {

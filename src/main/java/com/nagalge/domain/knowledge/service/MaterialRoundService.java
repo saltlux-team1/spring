@@ -1,10 +1,13 @@
 package com.nagalge.domain.knowledge.service;
 
 import com.nagalge.domain.handover.repository.HandoverRepository;
+import com.nagalge.domain.knowledge.dto.GraphExtractionRequest;
+import com.nagalge.domain.knowledge.dto.GraphExtractionResponse;
 import com.nagalge.domain.knowledge.repository.ChunkRepository;
 import com.nagalge.domain.knowledge.repository.ChunkRepository.AiCall;
 import com.nagalge.domain.knowledge.repository.MaterialJobRepository;
 import com.nagalge.domain.knowledge.repository.MaterialJobRepository.MaterialJob;
+import com.nagalge.domain.knowledge.service.GraphPersistenceService.MaterialSource;
 import com.nagalge.domain.knowledge.service.TextChunker.Chunk;
 import lombok.RequiredArgsConstructor;
 import org.springframework.beans.factory.annotation.Value;
@@ -26,6 +29,7 @@ public class MaterialRoundService {
     private final HandoverRepository cases;
     private final MaterialJobRepository jobs;
     private final ChunkRepository chunks;
+    private final GraphPersistenceService graph;
     private final JdbcClient jdbc;
 
     @Value("${nagalge.material.lease:3m}")
@@ -62,6 +66,16 @@ public class MaterialRoundService {
     public void saveEmbeddings(MaterialJob job, Map<Long, String> vectors) {
         own(job);
         vectors.forEach((chunkId, vector) -> chunks.saveEmbedding(job.materialId(), chunkId, vector));
+    }
+
+    public void saveGraph(MaterialJob job, GraphExtractionRequest request, GraphExtractionResponse response,
+                          MaterialSource material, List<AiCall> calls) {
+        // AI 호출이 끝난 뒤 현재 작업 소유권과 건 상태를 확인하고 그래프를 쓴다.
+        own(job);
+        chunks.saveAiCalls(job.companyId(), job.handoverId(), UUID.randomUUID(), calls);
+        if (!graph.replaceMaterialDraft(request, response, material).rejectedFacts().isEmpty()) {
+            throw MaterialProcessException.invalidAiOutput();
+        }
     }
 
     public void succeed(MaterialJob job, OffsetDateTime datedAt, boolean graphExtracted) {
