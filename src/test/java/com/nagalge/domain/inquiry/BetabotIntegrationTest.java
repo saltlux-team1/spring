@@ -1,6 +1,7 @@
 package com.nagalge.domain.inquiry;
 
 import static org.junit.jupiter.api.Assertions.*;
+import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.get;
 import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.post;
 import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.*;
 
@@ -29,7 +30,7 @@ import java.nio.charset.StandardCharsets;
 import java.util.*;
 import java.util.concurrent.*;
 
-/* API-045 베타봇에 묻기. AI 서버는 약속한 응답만 돌려주는 가짜 HTTP 서버를 쓴다 */
+/* API-044 베타봇 대화 보기, API-045 베타봇에 묻기. AI 서버는 약속한 응답만 돌려주는 가짜 HTTP 서버를 쓴다 */
 @SpringBootTest(properties = {"nagalge.internal.backend-service-token=test-backend", "nagalge.ai.timeout=1s"})
 @AutoConfigureMockMvc
 class BetabotIntegrationTest {
@@ -282,7 +283,76 @@ class BetabotIntegrationTest {
         assertEquals(0, count("betabot_messages"));
     }
 
+    @Test
+    void 본인의_대화를_오래된_순으로_본다() throws Exception {
+        list(cookie, handover)
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$.items.length()").value(0));
+
+        reply("answered", "1,200원이에요.", List.of(chunk2, chunk1), List.of());
+        ask(cookie, handover, UUID.randomUUID(), "질문1").andExpect(status().isCreated());
+
+        aiStatus = 503;
+        aiBody = json.writeValueAsString(Map.of("businessCode", "AI_UNAVAILABLE"));
+        expect(ask(cookie, handover, UUID.randomUUID(), "장애"), 503, "AI_UNAVAILABLE");
+
+        reply("unknown", null, List.of(), List.of());
+        ask(cookie, handover, UUID.randomUUID(), "질문2").andExpect(status().isCreated());
+
+        // 다른 회원의 대화와 문의
+        long first = jdbc.queryForObject(
+                "select id from betabot_messages where handover_id = ? and question = '질문1'", Long.class, handover);
+        jdbc.update("""
+                insert into betabot_messages
+                    (company_id, handover_id, member_id, document_id, client_question_id, question, result)
+                select company_id, handover_id, ?, document_id, gen_random_uuid(), '남의 질문', 'unknown'
+                  from betabot_messages where id = ?
+                """, id(supervisor), first);
+        long inquiry = jdbc.queryForObject("""
+                insert into inquiries (company_id, handover_id, message_id, sender_id, content, status)
+                values (?, ?, ?, ?, '문의', 'sent') returning id
+                """, Long.class, company, handover, first, id(successor));
+
+        list(cookie, handover)
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$.items.length()").value(2))
+                .andExpect(jsonPath("$.items[0].id").value(String.valueOf(first)))
+                .andExpect(jsonPath("$.items[0].question").value("질문1"))
+                .andExpect(jsonPath("$.items[0].answer").value("1,200원이에요."))
+                .andExpect(jsonPath("$.items[0].evidences.length()").value(2))
+                .andExpect(jsonPath("$.items[0].evidences[0].no").value(1))
+                .andExpect(jsonPath("$.items[0].evidences[0].label").value("단가표.xlsx > 2행"))
+                .andExpect(jsonPath("$.items[0].evidences[1].label").value("단가표.xlsx > 1행"))
+                .andExpect(jsonPath("$.items[0].conflicts.length()").value(0))
+                .andExpect(jsonPath("$.items[0].askedAt").value(org.hamcrest.Matchers.endsWith("+09:00")))
+                .andExpect(jsonPath("$.items[0].inquiryId").value(String.valueOf(inquiry)))
+                .andExpect(jsonPath("$.items[1].question").value("질문2"))
+                .andExpect(jsonPath("$.items[1].result").value("unknown"))
+                .andExpect(jsonPath("$.items[1].inquiryId").value(org.hamcrest.Matchers.nullValue()));
+    }
+
+    @Test
+    void 공개된_건의_후임자만_대화를_볼_수_있다() throws Exception {
+        expect(list(null, handover), 401, "UNAUTHENTICATED");
+        expect(list(login(supervisor), handover), 403, "FORBIDDEN");
+
+        var stranger = member(companies.save(new Member.Company("다른 회사")));
+        expect(list(login(stranger), handover), 404, "NOT_FOUND");
+        expect(list(cookie, "abc"), 404, "NOT_FOUND");
+        expect(list(cookie, handover(false)), 409, "NOT_PUBLISHED");
+
+        jdbc.update("update handovers set close_due_at = now() where id = ?", handover);
+        expect(list(cookie, handover), 404, "NOT_FOUND");
+    }
+
     // ---- 요청과 가짜 응답 ----
+
+    private ResultActions list(Cookie session, Object handoverId) throws Exception {
+        var request = get("/api/v1/handovers/" + handoverId + "/betabot/messages");
+        if (session != null) request.cookie(session);
+
+        return mvc.perform(request);
+    }
 
     private ResultActions ask(Cookie session, long handoverId, UUID key, String question) throws Exception {
         Map<String, Object> body = new HashMap<>(Map.of("question", question));

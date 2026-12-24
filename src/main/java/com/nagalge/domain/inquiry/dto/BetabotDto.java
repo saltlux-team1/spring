@@ -6,6 +6,7 @@ import java.time.OffsetDateTime;
 import java.util.List;
 import java.util.UUID;
 
+/* 화면(React)  ←── BetabotDto ──→  Spring */
 public class BetabotDto {
 
     public record Ask(
@@ -14,6 +15,8 @@ public class BetabotDto {
     ) {}
 
     public record Answer(Message message) {}
+
+    public record Messages(List<Message> items) {}
 
     public record Message(
             String id,

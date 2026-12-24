@@ -14,6 +14,7 @@ import com.nagalge.domain.inquiry.entity.BetabotEvidence;
 import com.nagalge.domain.inquiry.entity.BetabotMessage;
 import com.nagalge.domain.inquiry.repository.AiCallRepository;
 import com.nagalge.domain.inquiry.repository.BetabotMessageRepository;
+import com.nagalge.domain.inquiry.repository.BetabotMessageRepository.InquiryRow;
 import com.nagalge.domain.knowledge.repository.EvidenceRepository;
 import com.nagalge.domain.knowledge.repository.EvidenceRepository.ChunkRow;
 import com.nagalge.global.exception.BusinessException;
@@ -21,6 +22,7 @@ import com.nagalge.global.exception.ErrorCode;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
 import org.springframework.stereotype.Service;
+import org.springframework.transaction.annotation.Transactional;
 import org.springframework.transaction.support.TransactionTemplate;
 
 import java.time.OffsetDateTime;
@@ -32,8 +34,8 @@ import java.util.stream.Collectors;
 import java.util.stream.Stream;
 
 /**
- * 베타봇에 묻기 (API-045).
- * AI 답을 기다리는 동안 DB 연결과 회원 행 잠금을 잡고 있지 않도록
+ * 베타봇 대화 보기 (API-044)와 묻기 (API-045).
+ * 묻기는 AI 답을 기다리는 동안 DB 연결과 회원 행 잠금을 잡고 있지 않도록
  * [확인] - [AI 서버 호출] - [저장]으로 나누고, 확인과 저장만 각각 트랜잭션으로 묶는다.
  */
 @Service
@@ -44,39 +46,78 @@ public class BetabotService {
             EnumSet.of(AI_UNAVAILABLE, AI_PROVIDER_LIMIT, AI_PROVIDER_UNCONFIGURED, AI_TIMEOUT);
 
     private final Sessions sessions;
-    private final HandoverRepository handovers;
-    private final BetabotMessageRepository messages;
-    private final EvidenceRepository chunks;
-    private final AiCallRepository aiCalls;
-    private final BetaAnswerClient ai;
-    private final TransactionTemplate transactions;
+    private final HandoverRepository handoverRepository;
+    private final BetabotMessageRepository betabotMessageRepository;
+    private final EvidenceRepository evidenceRepository;
+    private final AiCallRepository aiCallRepository;
+    private final BetaAnswerClient betaAnswerClient;
+    private final TransactionTemplate transactionTemplate;
 
     // 답하는 중인 대화(질문자와 건). 서버가 여러 대면 다른 서버에서 답하는 중인 것은 알 수 없다
     private final Set<String> answering = ConcurrentHashMap.newKeySet();
 
     public BetabotService(
             Sessions sessions,
-            HandoverRepository handovers,
-            BetabotMessageRepository messages,
-            EvidenceRepository chunks,
-            AiCallRepository aiCalls,
-            BetaAnswerClient ai,
-            TransactionTemplate transactions) {
+            HandoverRepository handoverRepository,
+            BetabotMessageRepository betabotMessageRepository,
+            EvidenceRepository evidenceRepository,
+            AiCallRepository aiCallRepository,
+            BetaAnswerClient betaAnswerClient,
+            TransactionTemplate transactionTemplate) {
         this.sessions = sessions;
-        this.handovers = handovers;
-        this.messages = messages;
-        this.chunks = chunks;
-        this.aiCalls = aiCalls;
-        this.ai = ai;
-        this.transactions = transactions;
+        this.handoverRepository = handoverRepository;
+        this.betabotMessageRepository = betabotMessageRepository;
+        this.evidenceRepository = evidenceRepository;
+        this.aiCallRepository = aiCallRepository;
+        this.betaAnswerClient = betaAnswerClient;
+        this.transactionTemplate = transactionTemplate;
     }
 
     /* AI 를 부르기 전에 확인한 내용. 이미 답한 질문이면 saved 만 있다 */
-    private record Ready(Answer saved, Long companyId, Long documentId, OffsetDateTime askedAt, List<Turn> history) {}
+    private record Ready(
+            Answer saved,
+            Long companyId,
+            Long documentId,
+            OffsetDateTime askedAt,
+            List<Turn> history
+    ) {}
+
+    /* 본인의 대화를 오래된 순으로 돌려준다. AI 장애로 남은 오류는 뺀다 */
+    @Transactional
+    public Messages list(String token, String handoverId) {
+
+        Member member = sessions.current(token);
+        Handover handover = published(member, handoverId);
+
+        Long id = Long.valueOf(handoverId);
+        List<BetabotMessage> messages = betabotMessageRepository
+                .findByHandoverIdAndMemberIdAndResultNotOrderByAskedAtAscIdAsc(
+                        id,
+                        Long.valueOf(member.id()),
+                        BetabotMessage.ERROR
+                );
+
+        Map<Long, ChunkRow> chunks = findChunks(
+                Long.valueOf(handover.company.id()),
+                id,
+                messages.stream().flatMap(this::chunkIds).collect(Collectors.toSet())
+        );
+        Map<Long, Long> inquiryIds = betabotMessageRepository.findInquiries(id).stream()
+                .collect(Collectors.toMap(InquiryRow::getMessageId, InquiryRow::getInquiryId));
+
+        List<Message> items = messages.stream()
+                .map(message -> toMessage(message, chunks, List.of(), inquiryIds.get(message.getId())))
+                .toList();
+
+        return new Messages(items);
+    }
 
     public Answer ask(String token, String handoverId, Ask body) {
+
         String conversation = token + ":" + handoverId;
-        if (!answering.add(conversation)) throw new BusinessException(ANSWER_IN_PROGRESS);
+
+        if (!answering.add(conversation))
+            throw new BusinessException(ANSWER_IN_PROGRESS);
         try {
             return answer(token, handoverId, body);
         } finally {
@@ -86,12 +127,12 @@ public class BetabotService {
 
     private Answer answer(String token, String handoverId, Ask body) {
         long start = System.nanoTime();
-        Ready ready = transactions.execute(status -> prepare(token, handoverId, body));
+        Ready ready = transactionTemplate.execute(status -> prepare(token, handoverId, body));
         if (ready.saved() != null) return ready.saved();
 
         BetaAnswerDto.Response response;
         try {
-            response = ai.answer(new BetaAnswerDto.Request(
+            response = betaAnswerClient.answer(new BetaAnswerDto.Request(
                     new BetaAnswerDto.Scope(ready.companyId().toString(), handoverId), body.question(), ready.history()),
                     ready.documentId());
         } catch (BusinessException e) {
@@ -99,7 +140,8 @@ public class BetabotService {
             throw e;
         }
         int elapsed = (int) ((System.nanoTime() - start) / 1_000_000);
-        return transactions.execute(status -> save(token, handoverId, body, ready, response, elapsed));
+
+        return transactionTemplate.execute(status -> save(token, handoverId, body, ready, response, elapsed));
     }
 
     private Ready prepare(String token, String handoverId, Ask body) {
@@ -112,15 +154,16 @@ public class BetabotService {
         if (old != null && !old.failed()) return new Ready(view(old, List.of()), null, null, null, null);
 
         Long companyId = Long.valueOf(handover.company.id());
-        Long documentId = messages.findLatestDocumentId(companyId, Long.valueOf(handoverId));
+        Long documentId = betabotMessageRepository.findLatestDocumentId(companyId, Long.valueOf(handoverId));
         if (documentId == null) throw new BusinessException(NOT_PUBLISHED);
 
-        List<Turn> history = messages
+        List<Turn> history = betabotMessageRepository
                 .findTop6ByHandoverIdAndMemberIdAndResultOrderByAskedAtDescIdDesc(
                         Long.valueOf(handoverId), Long.valueOf(member.id()), BetabotMessage.ANSWERED)
                 .reversed().stream()
                 .map(m -> new Turn(m.getQuestion(), m.getAnswer()))
                 .toList();
+
         return new Ready(null, companyId, documentId, sessions.now(), history);
     }
 
@@ -144,8 +187,8 @@ public class BetabotService {
 
         message.finish(ready.documentId(), ready.askedAt(), result, answered ? response.answer() : null, elapsed);
         for (var entry : numbers.entrySet()) message.addEvidence(entry.getValue(), entry.getKey());
-        messages.saveAndFlush(message);
-        aiCalls.save(ready.companyId(), Long.valueOf(handoverId), message.getId(), response);
+        betabotMessageRepository.saveAndFlush(message);
+        aiCallRepository.save(ready.companyId(), Long.valueOf(handoverId), message.getId(), response);
 
         List<Conflict> conflicts = new ArrayList<>();
         if (answered) {
@@ -162,13 +205,13 @@ public class BetabotService {
     /* AI 장애는 오류로만 남긴다. 남기지 못해도 원래 오류를 그대로 돌려준다 */
     private void saveOutage(String token, String handoverId, Ask body, Ready ready) {
         try {
-            transactions.executeWithoutResult(status -> {
+            transactionTemplate.executeWithoutResult(status -> {
                 Member member = sessions.current(token);
                 published(member, handoverId);
                 if (find(member, handoverId, body) != null) return;
                 BetabotMessage message = newMessage(member, handoverId, body, ready);
                 message.finish(ready.documentId(), ready.askedAt(), BetabotMessage.ERROR, null, null);
-                messages.save(message);
+                betabotMessageRepository.save(message);
             });
         } catch (RuntimeException e) {
             log.warn("베타봇 오류 기록 실패: 건 {}", handoverId, e);
@@ -177,16 +220,19 @@ public class BetabotService {
 
     /* 볼 수 있고, 후임자이고, 공개된 건만 돌려준다 */
     private Handover published(Member member, String handoverId) {
-        Handover handover = handovers.find(handoverId);
+
+        Handover handover = handoverRepository.find(handoverId);
         String role = handover == null || !handover.active(sessions.now()) ? null : handover.role(member);
+
         if (role == null) throw new BusinessException(NOT_FOUND);
         if (!role.equals("successor")) throw new BusinessException(FORBIDDEN);
         if (handover.approved == null) throw new BusinessException(NOT_PUBLISHED);
+
         return handover;
     }
 
     private BetabotMessage find(Member member, String handoverId, Ask body) {
-        BetabotMessage message = messages.findByHandoverIdAndMemberIdAndClientQuestionId(
+        BetabotMessage message = betabotMessageRepository.findByHandoverIdAndMemberIdAndClientQuestionId(
                 Long.valueOf(handoverId), Long.valueOf(member.id()), body.clientQuestionId());
         if (message != null && !message.getQuestion().equals(body.question()))
             throw new BusinessException(IDEMPOTENCY_CONFLICT);
@@ -210,13 +256,19 @@ public class BetabotService {
                 .map(ref -> Long.valueOf(ref.id()));
     }
 
+    private Stream<Long> chunkIds(BetabotMessage message) {
+        return message.getEvidences().stream()
+                .map(BetabotEvidence::getChunkId)
+                .filter(Objects::nonNull);
+    }
+
     private Map<Long, ChunkRow> findChunks(Long companyId, Long handoverId, Stream<EvidenceRef> refs) {
         return findChunks(companyId, handoverId, chunkIds(refs).collect(Collectors.toSet()));
     }
 
     private Map<Long, ChunkRow> findChunks(Long companyId, Long handoverId, Collection<Long> ids) {
         if (ids.isEmpty()) return Map.of();
-        return chunks.findChunks(companyId, handoverId, ids).stream()
+        return evidenceRepository.findChunks(companyId, handoverId, ids).stream()
                 .collect(Collectors.toMap(ChunkRow::getId, Function.identity()));
     }
 
@@ -226,20 +278,37 @@ public class BetabotService {
 
     /* 다른 값(conflicts)은 저장할 칸이 없어 처음 답할 때만 준다 */
     private Answer view(BetabotMessage message, List<Conflict> conflicts) {
-        Map<Long, ChunkRow> found = findChunks(message.getCompanyId(), message.getHandoverId(),
-                message.getEvidences().stream().map(BetabotEvidence::getChunkId).filter(Objects::nonNull).toList());
-        Long inquiryId = messages.findInquiryId(message.getId());
-        return new Answer(new Message(
+
+        Map<Long, ChunkRow> chunks = findChunks(
+                message.getCompanyId(),
+                message.getHandoverId(),
+                chunkIds(message).toList()
+        );
+        Long inquiryId = betabotMessageRepository.findInquiryId(message.getId());
+
+        return new Answer(toMessage(message, chunks, conflicts, inquiryId));
+    }
+
+    private Message toMessage(
+            BetabotMessage message,
+            Map<Long, ChunkRow> chunks,
+            List<Conflict> conflicts,
+            Long inquiryId
+    ) {
+        List<Evidence> evidences = message.getEvidences().stream()
+                .filter(e -> chunks.containsKey(e.getChunkId()))
+                .map(e -> evidence(e.getEvidenceNo(), chunks.get(e.getChunkId())))
+                .toList();
+
+        return new Message(
                 message.getId().toString(),
                 message.getQuestion(),
                 message.getResult(),
                 message.getAnswer(),
-                message.getEvidences().stream()
-                        .filter(e -> found.containsKey(e.getChunkId()))
-                        .map(e -> evidence(e.getEvidenceNo(), found.get(e.getChunkId())))
-                        .toList(),
+                evidences,
                 conflicts,
                 message.getAskedAt().withOffsetSameInstant(ZoneOffset.ofHours(9)),
-                inquiryId == null ? null : inquiryId.toString()));
+                inquiryId == null ? null : inquiryId.toString()
+        );
     }
 }
