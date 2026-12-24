@@ -18,8 +18,11 @@ public interface BetabotMessageRepository extends JpaRepository<BetabotMessage, 
     );
 
     /* 본인 대화의 최근 질문과 답 (최신순) */
-    List<BetabotMessage> findTop6ByHandoverIdAndMemberIdAndResultOrderByAskedAtDescIdDesc(
-            Long handoverId, Long memberId, String result
+    List<BetabotMessage> findTop6ByHandoverIdAndMemberIdAndDocumentIdAndResultOrderByAskedAtDescIdDesc(
+            Long handoverId,
+            Long memberId,
+            Long documentId,
+            String result
     );
 
     /* 본인 대화 전체 (오래된 순). 근거도 한 번에 읽는다 */
