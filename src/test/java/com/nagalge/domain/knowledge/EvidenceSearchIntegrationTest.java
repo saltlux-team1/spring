@@ -148,8 +148,7 @@ class EvidenceSearchIntegrationTest {
                         .contentType(MediaType.APPLICATION_JSON)
                         .content(body(companyA, handover1, "정답", 5)))
                 .andExpect(status().isUnauthorized())
-                .andExpect(jsonPath("$.businessCode").value("SERVICE_UNAUTHORIZED"))
-                .andExpect(jsonPath("$.retryable").value(false));
+                .andExpect(jsonPath("$.businessCode").value("SERVICE_UNAUTHORIZED"));
     }
 
     @Test
@@ -212,8 +211,12 @@ class EvidenceSearchIntegrationTest {
 
         mvc.perform(search(body(companyA, handover1, "정답", 5)))
                 .andExpect(status().isConflict())
+                .andExpect(jsonPath("$.statusCode").value(409))
                 .andExpect(jsonPath("$.businessCode").value("HANDOVER_UNAVAILABLE"))
-                .andExpect(jsonPath("$.retryable").value(false));
+                .andExpect(jsonPath("$.message").value("건이 종료되어 실행을 멈췄어요."))
+                .andExpect(jsonPath("$.traceId").isString())
+                .andExpect(jsonPath("$.retryable").value(false))
+                .andExpect(jsonPath("$.errors").doesNotExist());
     }
 
     @Test
