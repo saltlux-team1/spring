@@ -18,6 +18,23 @@ public class GoldenSetDto {
     public record Row(String purpose, String question, String expectedAnswer,
                       String requiredFacts, String optionalFacts, String evidenceSpans) {}
 
+    /** API-053 요청 본문 모양 (Swagger 문서용). 값은 GoldenSetParser 가 검증한다 */
+    public record EditRequest(String question, String expectedAnswer, List<String> requiredFacts,
+                              List<String> optionalFacts,
+                              @JsonProperty("evidence_spans") List<Span> evidenceSpans,
+                              OffsetDateTime baseUpdatedAt) {}
+
+    /** 정답 구간 하나 (Swagger 문서용) */
+    public record Span(@JsonProperty("doc_id") String docId, @JsonProperty("start_char") int startChar,
+                       @JsonProperty("end_char") int endChar) {}
+
+    /** API-053 응답: 고친 문항 */
+    public record EditResponse(Item goldenQuestion) {}
+
+    /** 검증을 마친 API-053 수정 내용. baseUpdatedAt 은 고치기 전에 읽은 마지막 변경 시각이다 */
+    public record Edit(String question, String expectedAnswer, String requiredFacts, String optionalFacts,
+                       String evidenceSpans, OffsetDateTime baseUpdatedAt) {}
+
     /** API-051 응답: 저장한 용도별 문항 수 */
     public record UploadResponse(int devCount, int testCount) {}
 
@@ -25,7 +42,7 @@ public class GoldenSetDto {
     public record ListResponse(long devCount, long testCount, List<Item> items) {}
 
     /**
-     * API-052 문항 하나. 사실·정답 구간은 저장한 JSON 그대로 내보낸다.
+     * API-052·053 문항 하나. 사실·정답 구간은 저장한 JSON 그대로 내보낸다.
      * 필수 사실이 등록되지 않은 이전 문항은 requiredFacts 가 null 이다.
      */
     public record Item(String id, String purpose, String question, String expectedAnswer,

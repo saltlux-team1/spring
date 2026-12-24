@@ -1,7 +1,9 @@
 package com.nagalge.domain.evaluation.service;
 
 import static com.nagalge.global.exception.ErrorCode.GOLDEN_SET_INVALID;
+import static com.nagalge.global.exception.ErrorCode.VALIDATION_FAILED;
 
+import com.nagalge.domain.evaluation.dto.GoldenSetDto.Edit;
 import com.nagalge.domain.evaluation.dto.GoldenSetDto.Row;
 import com.nagalge.global.exception.BusinessException;
 import com.nagalge.global.response.FieldErrorDetail;
@@ -13,6 +15,8 @@ import tools.jackson.databind.ObjectMapper;
 import tools.jackson.databind.node.ArrayNode;
 import tools.jackson.databind.node.ObjectNode;
 
+import java.time.OffsetDateTime;
+import java.time.format.DateTimeParseException;
 import java.util.*;
 
 /**
@@ -20,6 +24,7 @@ import java.util.*;
  *
  * 파일은 문항 객체의 JSON 배열이다. 하나라도 틀리면 아무것도 돌려주지 않고
  * GOLDEN_SET_INVALID 를 던진다. errors·rowErrors 의 문항 번호는 1부터 센다.
+ * API-053 의 문항 하나도 같은 규칙으로 검증한다.
  */
 @Component
 public class GoldenSetParser {
@@ -64,20 +69,16 @@ public class GoldenSetParser {
                 errors.add(new FieldErrorDetail(at + "purpose", "invalid_format"));
                 purpose = null;
             }
-            String question = text(item, "question", at, errors);
-            String expectedAnswer = text(item, "expectedAnswer", at, errors);
-            ArrayNode requiredFacts = facts(item, "requiredFacts", true, at, errors);
-            ArrayNode optionalFacts = facts(item, "optionalFacts", false, at, errors);
-            ArrayNode spans = spans(item, at, errors);
+            Content c = content(item, at, errors);
 
             if (purpose != null) counts.merge(purpose, 1, Integer::sum);
             // 용도가 달라도 같은 질문은 둘 수 없다. 나중에 나온 문항을 표시한다
-            if (question != null && !questions.add(question)) {
+            if (c.question() != null && !questions.add(c.question())) {
                 rowErrors.add(new RowErrorDetail(no, "DUPLICATE_QUESTION"));
             }
             if (errors.size() == before) {
-                rows.add(new Row(purpose, question, expectedAnswer, json.writeValueAsString(requiredFacts),
-                        json.writeValueAsString(optionalFacts), json.writeValueAsString(spans)));
+                rows.add(new Row(purpose, c.question(), c.expectedAnswer(), json.writeValueAsString(c.requiredFacts()),
+                        json.writeValueAsString(c.optionalFacts()), json.writeValueAsString(c.spans())));
             }
         }
 
@@ -91,6 +92,40 @@ public class GoldenSetParser {
             throw invalid(errors, rowErrors);
         }
         return rows;
+    }
+
+    /** API-053 본문을 검증한다. 틀리면 VALIDATION_FAILED. 용도는 바꿀 수 없으므로 읽지 않는다 */
+    public Edit parseEdit(JsonNode body) {
+        if (body == null || !body.isObject()) throw new BusinessException(VALIDATION_FAILED);
+        List<FieldErrorDetail> errors = new ArrayList<>();
+        Content c = content(body, "", errors);
+        // 파일(API-051)과 달리 부가 사실도 꼭 보내야 한다. 빠뜨린 요청이 기존 부가 사실을 지우지 않게 한다
+        if (!body.hasNonNull("optionalFacts")) errors.add(new FieldErrorDetail("optionalFacts", "required"));
+        OffsetDateTime base = dateTime(body, "baseUpdatedAt", errors);
+        if (!errors.isEmpty()) throw new BusinessException(VALIDATION_FAILED, errors, null);
+        return new Edit(c.question(), c.expectedAnswer(), json.writeValueAsString(c.requiredFacts()),
+                json.writeValueAsString(c.optionalFacts()), json.writeValueAsString(c.spans()), base);
+    }
+
+    /** 용도를 뺀 문항 내용. 틀린 칸은 errors 에 적는다 */
+    private record Content(String question, String expectedAnswer, ArrayNode requiredFacts,
+                           ArrayNode optionalFacts, ArrayNode spans) {}
+
+    private Content content(JsonNode item, String at, List<FieldErrorDetail> errors) {
+        return new Content(text(item, "question", at, errors), text(item, "expectedAnswer", at, errors),
+                facts(item, "requiredFacts", true, at, errors), facts(item, "optionalFacts", false, at, errors),
+                spans(item, at, errors));
+    }
+
+    private OffsetDateTime dateTime(JsonNode body, String field, List<FieldErrorDetail> errors) {
+        String value = text(body, field, "", errors);
+        if (value == null) return null;
+        try {
+            return OffsetDateTime.parse(value);
+        } catch (DateTimeParseException e) {
+            errors.add(new FieldErrorDetail(field, "invalid_format"));
+            return null;
+        }
     }
 
     /** 앞뒤 공백을 뺀 글자. 없거나 빈칸이거나 글자가 아니면 오류를 적고 null */

@@ -2,6 +2,7 @@ package com.nagalge.domain.evaluation;
 
 import static org.assertj.core.api.Assertions.*;
 
+import com.nagalge.domain.evaluation.dto.GoldenSetDto.Edit;
 import com.nagalge.domain.evaluation.dto.GoldenSetDto.Row;
 import com.nagalge.domain.evaluation.service.GoldenSetParser;
 import com.nagalge.global.exception.BusinessException;
@@ -15,6 +16,7 @@ import tools.jackson.databind.node.ArrayNode;
 import tools.jackson.databind.node.ObjectNode;
 
 import java.nio.charset.StandardCharsets;
+import java.time.OffsetDateTime;
 import java.util.List;
 
 class GoldenSetParserTest {
@@ -127,5 +129,65 @@ class GoldenSetParserTest {
 
         assertThat(e.getErrors()).isNull();
         assertThat(e.getRowErrors()).containsExactly(new RowErrorDetail(151, "DUPLICATE_QUESTION"));
+    }
+
+    /** API-053 의 올바른 본문 */
+    static ObjectNode validEdit(ObjectMapper json) {
+        ObjectNode body = (ObjectNode) validSet(json).get(0);
+        body.remove("purpose");
+        body.put("baseUpdatedAt", "2026-12-14T10:00:00.123456+09:00");
+        return body;
+    }
+
+    private List<FieldErrorDetail> editErrors(ObjectNode body) {
+        BusinessException e = catchThrowableOfType(BusinessException.class, () -> parser.parseEdit(body));
+        assertThat(e.getErrorCode()).isEqualTo(ErrorCode.VALIDATION_FAILED);
+        return e.getErrors();
+    }
+
+    @Test
+    @DisplayName("API-053 올바른 본문이면 공백을 뺀 내용과 기준 시각을 준다. 정답 구간은 빈 배열도 된다")
+    void edit() {
+        ObjectNode body = validEdit(json);
+        body.put("question", "  고친 질문 ");
+        body.putArray("evidence_spans");
+
+        assertThat(parser.parseEdit(body)).isEqualTo(new Edit("고친 질문", "답 0", "[\"사실 0\"]", "[]", "[]",
+                OffsetDateTime.parse("2026-12-14T10:00:00.123456+09:00")));
+    }
+
+    @Test
+    @DisplayName("API-053 칸이 모두 없으면 칸마다 required 를 준다")
+    void editRequired() {
+        assertThat(editErrors(json.createObjectNode())).containsExactlyInAnyOrder(
+                new FieldErrorDetail("question", "required"),
+                new FieldErrorDetail("expectedAnswer", "required"),
+                new FieldErrorDetail("requiredFacts", "required"),
+                new FieldErrorDetail("optionalFacts", "required"),
+                new FieldErrorDetail("evidence_spans", "required"),
+                new FieldErrorDetail("baseUpdatedAt", "required"));
+    }
+
+    @Test
+    @DisplayName("API-053 틀린 칸은 문항 번호 없이 칸 이름으로 알려 준다")
+    void editInvalid() {
+        ObjectNode body = validEdit(json);
+        body.putArray("requiredFacts");
+        body.putArray("optionalFacts").add(" ");
+        ((ObjectNode) body.get("evidence_spans").get(0)).put("end_char", 120);
+        body.put("baseUpdatedAt", "2026-12-14");
+
+        assertThat(editErrors(body)).containsExactlyInAnyOrder(
+                new FieldErrorDetail("requiredFacts", "required"),
+                new FieldErrorDetail("optionalFacts[0]", "invalid_format"),
+                new FieldErrorDetail("evidence_spans[0].end_char", "out_of_range"),
+                new FieldErrorDetail("baseUpdatedAt", "invalid_format"));
+    }
+
+    @Test
+    @DisplayName("API-053 본문이 객체가 아니면 VALIDATION_FAILED")
+    void editNotObject() {
+        assertThat(catchThrowableOfType(BusinessException.class, () -> parser.parseEdit(json.createArrayNode()))
+                .getErrorCode()).isEqualTo(ErrorCode.VALIDATION_FAILED);
     }
 }
