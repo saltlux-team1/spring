@@ -14,10 +14,19 @@ import org.springframework.web.bind.annotation.*;
 @RequestMapping("/api/v1/handovers")
 @Tag(name = "베타봇과 문의")
 public class BetabotController {
-    private final BetabotService service;
+    private final BetabotService betabotService;
 
-    public BetabotController(BetabotService service) {
-        this.service = service;
+    public BetabotController(BetabotService betabotService) {
+        this.betabotService = betabotService;
+    }
+
+    @GetMapping("/{handoverId}/betabot/messages")
+    @Operation(operationId = "listBetabotMessages", summary = "베타봇 대화 보기")
+    public Messages listBetabotMessages(
+            @AuthenticationPrincipal String token,
+            @PathVariable String handoverId
+    ) {
+        return betabotService.list(token, handoverId);
     }
 
     @PostMapping("/{handoverId}/betabot/messages")
@@ -26,7 +35,8 @@ public class BetabotController {
     public Answer askBetabot(
             @AuthenticationPrincipal String token,
             @PathVariable String handoverId,
-            @Valid @RequestBody Ask body) {
-        return service.ask(token, handoverId, body);
+            @Valid @RequestBody Ask body
+    ) {
+        return betabotService.ask(token, handoverId, body);
     }
 }
