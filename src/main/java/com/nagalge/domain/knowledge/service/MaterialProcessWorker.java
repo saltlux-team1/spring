@@ -25,7 +25,7 @@ import java.util.concurrent.CancellationException;
 @Slf4j
 @Service
 @RequiredArgsConstructor
-@ConditionalOnProperty(name = "nagalge.ai.base-url")
+@ConditionalOnProperty(name = "nagalge.material.enabled")
 public class MaterialProcessWorker {
     private static final int DIMENSION = 3072; // chunks.embedding과 같다
     private static final int BATCH = 50;

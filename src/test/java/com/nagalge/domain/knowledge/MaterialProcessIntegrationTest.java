@@ -79,7 +79,8 @@ class MaterialProcessIntegrationTest {
     @DynamicPropertySource
     static void properties(DynamicPropertyRegistry registry) {
         registry.add("nagalge.ai.base-url", () -> "http://127.0.0.1:" + AI.getAddress().getPort());
-        registry.add("nagalge.ai.backend-service-token", () -> "test-token");
+        registry.add("nagalge.internal.backend-service-token", () -> "test-token");
+        registry.add("nagalge.material.enabled", () -> "true");
         registry.add("nagalge.material.poll-interval", () -> "1h"); // 테스트가 직접 한 건씩 돌린다
         registry.add("nagalge.material.delete-originals", () -> "true");
         registry.add("nagalge.storage.dir", () -> DIR.resolve("materials").toString());

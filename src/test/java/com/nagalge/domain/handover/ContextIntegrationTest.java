@@ -15,6 +15,7 @@ import com.nagalge.domain.account.service.Sessions;
 import com.nagalge.domain.audit.service.AuditService;
 import com.nagalge.domain.handover.repository.HandoverRepository;
 import com.nagalge.domain.handover.service.HandoverService;
+import com.nagalge.domain.knowledge.service.GraphCaseCleanup;
 import com.nagalge.domain.notification.repository.NotificationRepository;
 import com.nagalge.domain.notification.service.MailSender;
 import com.nagalge.domain.notification.service.NotificationService;
@@ -22,6 +23,9 @@ import com.nagalge.domain.notification.service.NotificationService;
 import jakarta.servlet.http.Cookie;
 
 import org.junit.jupiter.api.*;
+import org.junit.jupiter.api.condition.EnabledIfEnvironmentVariable;
+import org.neo4j.driver.Driver;
+import org.neo4j.driver.Value;
 import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.boot.test.context.SpringBootTest;
 import org.springframework.boot.webmvc.test.autoconfigure.AutoConfigureMockMvc;
@@ -51,6 +55,8 @@ class ContextIntegrationTest {
     @Autowired HandoverRepository repository;
     @Autowired HandoverService cases;
     @Autowired AuditService audit;
+    @Autowired Driver neo4j;
+    @Autowired(required = false) GraphCaseCleanup graphCleanup;
     @MockitoBean MailSender mail;
     private final String base = "/api/v1";
     private Member owner;
@@ -228,6 +234,154 @@ class ContextIntegrationTest {
                 Integer.class, deletion));
         request(delete(path), cookie, null, UUID.randomUUID()).andExpect(status().isNotFound());
     }
+
+    @Test
+    @EnabledIfEnvironmentVariable(named = "NAGALGE_NEO4J_CASE_CLEANUP_ENABLED", matches = "true")
+    void manualDeletionRemovesOnlyTheMatchingCompanyAndHandoverGraph() throws Exception {
+        var target = new GraphScope(owner.company.id(), create());
+        var sameCompany = new GraphScope(owner.company.id(), create());
+        var differentCompany = new GraphScope(companies.save(new Member.Company("다른 회사")).id(), target.handover());
+        seedGraph(target);
+        seedGraph(sameCompany);
+        seedGraph(differentCompany);
+        var sameCompanyBefore = graphState(sameCompany);
+        var differentCompanyBefore = graphState(differentCompany);
+        assertEquals(7, graphState(target).markers().size());
+        assertEquals(5, graphState(target).links());
+
+        var key = UUID.randomUUID();
+        request(delete(base + "/handovers/" + target.handover()), cookie, null, key).andExpect(status().isNoContent());
+        request(delete(base + "/handovers/" + target.handover()), cookie, null, key).andExpect(status().isNoContent());
+
+        assertEquals(new GraphState(List.of(), 0), graphState(target));
+        assertEquals(0, cleanupTickets(target));
+        assertEquals(sameCompanyBefore, graphState(sameCompany));
+        assertEquals(differentCompanyBefore, graphState(differentCompany));
+    }
+
+    @Test
+    @EnabledIfEnvironmentVariable(named = "NAGALGE_NEO4J_CASE_CLEANUP_ENABLED", matches = "true")
+    void scheduledExpiryUsesTheSameScopedGraphCleanup() throws Exception {
+        var target = new GraphScope(owner.company.id(), create());
+        var survivor = new GraphScope(owner.company.id(), create());
+        cases.review(owner, target.handover(), "approval_pending");
+        cases.review(owner, target.handover(), "approved");
+        seedGraph(target);
+        seedGraph(survivor);
+        var survivorBefore = graphState(survivor);
+        var handover = repository.find(target.handover());
+        handover.due = sessions.now().minusSeconds(1);
+        repository.save(handover);
+
+        cases.expire();
+
+        assertNull(repository.find(target.handover()));
+        assertEquals(new GraphState(List.of(), 0), graphState(target));
+        assertEquals(survivorBefore, graphState(survivor));
+    }
+
+    @Test
+    @EnabledIfEnvironmentVariable(named = "NAGALGE_NEO4J_CASE_CLEANUP_ENABLED", matches = "true")
+    void rolledBackClosureKeepsTheGraphEvenWhenTheCleanupRequestIsRetried() throws Exception {
+        var target = new GraphScope(owner.company.id(), create());
+        seedGraph(target);
+        var before = graphState(target);
+        var key = UUID.randomUUID();
+        String path = base + "/handovers/" + target.handover();
+
+        transactions.executeWithoutResult(status -> {
+            assertDoesNotThrow(() -> request(delete(path), cookie, null, key).andExpect(status().isNoContent()));
+            status.setRollbackOnly();
+        });
+        graphCleanup.retryPending();
+
+        assertNotNull(repository.find(target.handover()));
+        assertEquals(before, graphState(target));
+        assertEquals(1, cleanupTickets(target));
+        request(delete(path), cookie, null, key).andExpect(status().isNoContent());
+        assertEquals(new GraphState(List.of(), 0), graphState(target));
+        assertEquals(0, cleanupTickets(target));
+    }
+
+    @Test
+    @EnabledIfEnvironmentVariable(named = "NAGALGE_NEO4J_CASE_CLEANUP_ENABLED", matches = "true")
+    void failedCleanupPreservesTheOtherGraphAndCanBeRetriedSafely() throws Exception {
+        var target = new GraphScope(owner.company.id(), create());
+        var survivor = new GraphScope(owner.company.id(), create());
+        seedGraph(target);
+        seedGraph(survivor);
+        var targetBefore = graphState(target);
+        var survivorBefore = graphState(survivor);
+        var linkParameters = Map.<String, Object>of("company", target.company(), "from", target.handover(),
+                "to", survivor.handover());
+        String crossScope = """
+                MATCH (a:DraftFact {companyId: $company, handoverId: $from, factId: 'fake-draft'}),
+                      (b:DraftFact {companyId: $company, handoverId: $to, factId: 'fake-draft'})
+                """;
+        neo4j.executableQuery(crossScope + "CREATE (a)-[:TEST_CROSS_SCOPE]->(b)")
+                .withParameters(linkParameters).execute();
+
+        request(delete(base + "/handovers/" + target.handover()), cookie, null, UUID.randomUUID())
+                .andExpect(status().isNoContent());
+
+        assertNull(repository.find(target.handover()));
+        assertEquals(targetBefore, graphState(target));
+        assertEquals(survivorBefore, graphState(survivor));
+        assertEquals(1, cleanupTickets(target));
+        neo4j.executableQuery(crossScope + "MATCH (a)-[edge:TEST_CROSS_SCOPE]->(b) DELETE edge")
+                .withParameters(linkParameters).execute();
+        graphCleanup.retryPending();
+        assertEquals(new GraphState(List.of(), 0), graphState(target));
+        assertEquals(0, cleanupTickets(target));
+        assertEquals(survivorBefore, graphState(survivor));
+    }
+
+    private void seedGraph(GraphScope scope) {
+        neo4j.executableQuery("""
+                CREATE (draft:DraftFact:Fact {companyId: $company, handoverId: $handover, factId: 'fake-draft',
+                    marker: '임시 답변'})
+                CREATE (chunk:Chunk {companyId: $company, handoverId: $handover, chunkId: '7101', marker: '문서 조각'})
+                CREATE (change:DraftGraphUpdate {companyId: $company, handoverId: $handover, kind: 'WORK_EDIT',
+                    targetId: '801', marker: '작업본 수정'})
+                CREATE (version:ApprovedGraphVersion {companyId: $company, handoverId: $handover,
+                    graphRevision: 'fake-approval', published: true, marker: '승인 버전'})
+                CREATE (fact:ApprovedFact {companyId: $company, handoverId: $handover, graphRevision: 'fake-approval',
+                    questionId: '801', marker: '승인 답변'})
+                CREATE (source:ApprovedSource {companyId: $company, handoverId: $handover, graphRevision: 'fake-approval',
+                    kind: 'MATERIAL', sourceId: '7101', marker: '승인 출처'})
+                CREATE (reply:ApprovedInquiryReply {companyId: $company, handoverId: $handover,
+                    graphRevision: 'fake-approval', inquiryId: '9501', marker: '문의 답변'})
+                CREATE (draft)-[:SUPPORTED_BY]->(chunk), (change)-[:DRAFT_EVIDENCE]->(draft),
+                       (version)-[:HAS_APPROVED_FACT]->(fact), (fact)-[:APPROVED_EVIDENCE]->(source),
+                       (version)-[:HAS_INQUIRY_REPLY]->(reply)
+                """).withParameters(scope.parameters()).execute();
+    }
+
+    private GraphState graphState(GraphScope scope) {
+        var row = neo4j.executableQuery("""
+                MATCH (node {companyId: $company, handoverId: $handover})
+                WHERE node.marker IS NOT NULL
+                OPTIONAL MATCH (node)-[link]->({companyId: $company, handoverId: $handover})
+                RETURN collect(DISTINCT node.marker) AS markers, count(link) AS links
+                """).withParameters(scope.parameters()).execute().records().getFirst();
+        return new GraphState(row.get("markers").asList(Value::asString).stream().sorted().toList(),
+                row.get("links").asInt());
+    }
+
+    private int cleanupTickets(GraphScope scope) {
+        return neo4j.executableQuery("""
+                MATCH (ticket:GraphCleanupTicket {companyId: $company, handoverId: $handover})
+                RETURN count(ticket) AS tickets
+                """).withParameters(scope.parameters()).execute().records().getFirst().get("tickets").asInt();
+    }
+
+    private record GraphScope(String company, String handover) {
+        Map<String, Object> parameters() {
+            return Map.of("company", company, "handover", handover);
+        }
+    }
+
+    private record GraphState(List<String> markers, int links) { }
 
     @Test
     void crossCompanyAndCancellation() throws Exception {

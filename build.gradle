@@ -28,6 +28,10 @@ dependencies {
 
     implementation 'org.springframework.boot:spring-boot-starter-data-jpa'
     runtimeOnly 'org.postgresql:postgresql'
+
+    implementation 'org.springframework.boot:spring-boot-neo4j'
+    implementation 'org.neo4j.driver:neo4j-java-driver'
+
     implementation 'org.springframework.boot:spring-boot-starter-security'
     implementation 'org.springframework.boot:spring-boot-starter-session-jdbc'
 
@@ -43,6 +47,8 @@ dependencies {
 
     // Swagger (API 문서 화면)
     implementation 'org.springdoc:springdoc-openapi-starter-webmvc-ui:3.1.0'
+    // 근거 찾기 BM25
+    implementation 'org.apache.lucene:lucene-core:10.6.1'
 
     // 서버 상태 확인 (/actuator/health)
     implementation 'org.springframework.boot:spring-boot-starter-actuator'
