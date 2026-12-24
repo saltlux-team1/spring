@@ -52,15 +52,22 @@ public class BetaAnswerClient {
                 .connectTimeout(Duration.ofSeconds(2))
                 .build());
         factory.setReadTimeout(timeout);
-        this.client = RestClient.builder().baseUrl(baseUrl).requestFactory(factory).build();
+
+        this.client = RestClient
+                .builder()
+                .baseUrl(baseUrl)
+                .requestFactory(factory)
+                .build();
     }
 
     /* documentId: 답의 기준이 되는 승인본 */
     public Response answer(Request request, Long documentId) {
+
         if (serviceToken.isBlank()) {
             log.error("BACKEND_SERVICE_TOKEN 이 없어 AI 서버를 부를 수 없음");
             throw new BusinessException(AI_PROVIDER_UNCONFIGURED);
         }
+
         Scope scope = request.scope();
         String traceId = MDC.get(TraceIdFilter.TRACE_ID);
         // AI 서버가 만드는 conversationId 와 같은 형식이어야 한다 (ai: beta_answer_service.conversation_id_of).
@@ -85,17 +92,20 @@ public class BetaAnswerClient {
             log.warn("AI 서버 호출 실패: {}", e.getMessage());
             throw new BusinessException(toErrorCode(e));
         }
+
         if (response == null || response.verdict() == null || !VERDICTS.contains(response.verdict())
                 || BetabotMessage.ANSWERED.equals(response.verdict())
                 && (response.answer() == null || response.answer().isBlank())) {
             log.warn("AI 서버 응답이 완전하지 않음");
             throw new BusinessException(AI_ANSWER_INCOMPLETE);
         }
+
         return response;
     }
 
     /* AI 서버가 돌려준 오류를 화면 API 의 오류로 바꾼다 */
     private ErrorCode toErrorCode(RestClientResponseException e) {
+
         String code = null;
         try {
             Error error = e.getResponseBodyAs(Error.class);
@@ -104,6 +114,7 @@ public class BetaAnswerClient {
             // 본문이 약속한 형식이 아니면 아래에서 INTERNAL 로 처리한다
         }
         log.warn("AI 서버 오류: {} {}", e.getStatusCode().value(), code);
+
         return switch (code == null ? "" : code) {
             case "AI_UNAVAILABLE", "EVIDENCE_STORE_UNAVAILABLE" -> AI_UNAVAILABLE;
             case "AI_ANSWER_INCOMPLETE", "AI_OUTPUT_INVALID" -> AI_ANSWER_INCOMPLETE;
@@ -117,10 +128,12 @@ public class BetaAnswerClient {
 
     /* 답을 받지 못했거나 읽지 못함 */
     private ErrorCode toErrorCode(RestClientException e) {
+
         for (Throwable cause = e; cause != null; cause = cause.getCause()) {
             if (cause instanceof ConnectException || cause instanceof HttpConnectTimeoutException) return AI_UNAVAILABLE;
             if (cause instanceof HttpTimeoutException) return AI_TIMEOUT;
         }
+
         return AI_ANSWER_INCOMPLETE;
     }
 }
