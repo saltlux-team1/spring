@@ -16,7 +16,7 @@ import java.util.concurrent.atomic.AtomicBoolean;
 @Slf4j
 @Component
 @RequiredArgsConstructor
-@ConditionalOnProperty(name = "nagalge.ai.base-url")
+@ConditionalOnProperty(name = "nagalge.material.enabled")
 public class MaterialProcessScheduler {
     private final MaterialProcessWorker worker;
     private final OriginalCleaner originals;

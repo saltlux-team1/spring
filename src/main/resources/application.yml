@@ -13,6 +13,11 @@ spring:
     url: jdbc:postgresql://${DB_HOST}:${DB_PORT}/${DB_NAME}
     username: ${DB_USERNAME}
     password: ${DB_PASSWORD}
+  neo4j:
+    uri: ${NEO4J_URI:bolt://localhost:7687}
+    authentication:
+      username: ${NEO4J_USERNAME:neo4j}
+      password: ${NEO4J_PASSWORD:}
   jpa:
     open-in-view: false
     hibernate:
@@ -66,12 +71,16 @@ nagalge:
     dir: ${NAGALGE_STORAGE_DIR:${java.io.tmpdir}/nagalge-materials}
   internal:
     ai-service-token: ${AI_SERVICE_TOKEN:}
-  # AI 서버. 주소가 없으면(false) AI 서버를 부르는 작업(자료 처리 등)을 켜지 않는다
-  ai:
-    base-url: ${AI_BASE_URL:false}
+    # Spring 이 AI 서버를 부를 때 쓰는 토큰. AI 서버의 값과 같아야 한다
     backend-service-token: ${BACKEND_SERVICE_TOKEN:}
+    # X-Run-Scope 서명 키. Spring 만 알고 있어야 한다
+    run-scope-secret: ${RUN_SCOPE_SECRET:}
+  ai:
+    base-url: ${AI_SERVER_URL:http://localhost:8000}
+    timeout: 10s   # AI 서버의 전체 제한 시간(9초)보다 길게 둔다
   # 자료 처리 (JOB-02)
   material:
+    enabled: ${MATERIAL_PROCESS_ENABLED:false}   # 자료 처리를 켤지. kordoc을 설치한 뒤 true로 바꾼다
     chunk-size: 800      # 조각 하나의 글자 수
     chunk-overlap: 100   # 앞 조각과 겹치는 글자 수
     # 처리를 마친 원본을 지울지. 되살릴 수 없으므로 그래프 추출을 붙이고 확인한 뒤 true로 바꾼다

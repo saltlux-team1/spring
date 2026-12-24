@@ -1,0 +1,42 @@
+package com.nagalge.domain.inquiry.entity;
+
+import com.nagalge.domain.knowledge.dto.EvidenceDto.EvidenceKind;
+import com.nagalge.domain.knowledge.dto.EvidenceDto.EvidenceRef;
+import jakarta.persistence.*;
+import lombok.AccessLevel;
+import lombok.Getter;
+import lombok.NoArgsConstructor;
+
+/* 베타봇 근거 (TBL-021). 현재 AI 계약은 승인본 항목과 자료 조각을 지원한다. */
+@Entity
+@Getter
+@NoArgsConstructor(access = AccessLevel.PROTECTED)
+@Table(name = "betabot_evidences")
+public class BetabotEvidence {
+    @Id @GeneratedValue(strategy = GenerationType.IDENTITY)
+    private Long id;
+    private Long companyId;
+    private Long handoverId;
+    @ManyToOne(optional = false, fetch = FetchType.LAZY)
+    private BetabotMessage message;
+    private Integer evidenceNo;
+    private Long chunkId;
+    private Long questionId;
+
+    BetabotEvidence(BetabotMessage message, int evidenceNo, EvidenceRef ref) {
+        this.companyId = message.getCompanyId();
+        this.handoverId = message.getHandoverId();
+        this.message = message;
+        this.evidenceNo = evidenceNo;
+        switch (ref.kind()) {
+            case chunk -> this.chunkId = Long.valueOf(ref.id());
+            case approved_item -> this.questionId = Long.valueOf(ref.id());
+        }
+    }
+
+    public EvidenceRef reference() {
+        if (chunkId != null) return new EvidenceRef(EvidenceKind.chunk, chunkId.toString());
+        if (questionId != null) return new EvidenceRef(EvidenceKind.approved_item, questionId.toString());
+        return null;
+    }
+}

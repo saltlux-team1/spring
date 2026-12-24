@@ -23,7 +23,7 @@
 [수집 끝내기]를 누른 자료는 글자 뽑기, 개인정보 가리기, 조각 나누기, 임베딩 순서로 처리한다. 켜려면 두 가지가 필요하다.
 
 1. Node.js 20 이상을 설치하고 `cd tools/kordoc && npm ci`를 한 번 한다. 그림을 처음 읽을 때 글자 인식 모델(약 18MB)을 내려받는다. 문서는 밖으로 나가지 않는다.
-2. `.env`에 `AI_BASE_URL`과 `BACKEND_SERVICE_TOKEN`을 적고 AI 서버를 켠다. `AI_BASE_URL`이 없으면 자료 처리가 돌지 않는다.
+2. `.env`에 `MATERIAL_PROCESS_ENABLED=true`와 `BACKEND_SERVICE_TOKEN`을 적고 AI 서버를 켠다. AI 서버 주소는 `AI_SERVER_URL`로 바꾼다. `MATERIAL_PROCESS_ENABLED`가 없으면 자료 처리가 돌지 않는다.
 
 처리를 마친 원본은 지금 지우지 않는다. 그래프 추출(`MaterialGraphExtractor`)을 붙이고 확인한 뒤 `MATERIAL_DELETE_ORIGINALS=true`로 켠다.
 

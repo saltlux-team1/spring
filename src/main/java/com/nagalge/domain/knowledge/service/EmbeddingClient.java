@@ -21,7 +21,7 @@ import java.util.List;
 
 // IAPI-001 임베딩. 가린 글만 보낸다
 @Component
-@ConditionalOnProperty(name = "nagalge.ai.base-url")
+@ConditionalOnProperty(name = "nagalge.material.enabled")
 public class EmbeddingClient {
     private final RestClient client;
     private final String serviceToken;
@@ -39,7 +39,7 @@ public class EmbeddingClient {
     private record Request(Scope scope, String purpose, List<Input> inputs) {}
 
     public EmbeddingClient(@Value("${nagalge.ai.base-url}") String baseUrl,
-                           @Value("${nagalge.ai.backend-service-token:${BACKEND_SERVICE_TOKEN:}}") String serviceToken,
+                           @Value("${nagalge.internal.backend-service-token}") String serviceToken,
                            // 실행 범위의 서명 방식은 아직 정하지 않았다. 지금 AI 서버는 값이 있는지만 본다
                            @Value("${nagalge.ai.material-run-scope:material_process}") String runScope,
                            @Value("${nagalge.ai.embedding-read-timeout:60s}") Duration readTimeout,
