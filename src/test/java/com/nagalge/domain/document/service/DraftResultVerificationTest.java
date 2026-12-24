@@ -62,6 +62,7 @@ class DraftResultVerificationTest {
                     Integer.class, handover));
             assertEquals("running", jdbc.queryForObject("select status from jobs where id = ?",
                     String.class, job.id()));
+            assertEquals(0, followupJobs(handover, round));
 
             results.save(run(job, answer, new DraftAnswer("" + second, null, List.of())));
             assertEquals("succeeded", jdbc.queryForObject("select status from jobs where id = ?", String.class, job.id()));
@@ -72,11 +73,19 @@ class DraftResultVerificationTest {
                     where s.handover_id = ? and s.chunk_id = ? and s.target = 'content'
                       and w.draft_content = '14:00' and w.content = '14:00' and w.source_type = 'material'
                     """, Integer.class, handover, chunk));
+            assertEquals(1, followupJobs(handover, round));
         } finally {
             jdbc.update("delete from handovers where company_id = ?", company);
             jdbc.update("delete from members where company_id = ?", company);
             jdbc.update("delete from companies where id = ?", company);
         }
+    }
+
+    private int followupJobs(long handover, UUID round) {
+        return jdbc.queryForObject("""
+                select count(*) from jobs
+                where handover_id = ? and round_key = ? and kind = 'followup' and status = 'waiting'
+                """, Integer.class, handover, round);
     }
 
     private long question(long company, long handover, int order) {
