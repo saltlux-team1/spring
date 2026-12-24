@@ -12,6 +12,7 @@ import com.nagalge.global.response.FieldErrorDetail;
 import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Transactional;
 import org.springframework.web.multipart.MultipartFile;
+import tools.jackson.databind.JsonNode;
 import tools.jackson.databind.ObjectMapper;
 
 import java.io.IOException;
@@ -76,6 +77,25 @@ public class GoldenSetService {
                 .toList());
         int dev = (int) rows.stream().filter(r -> r.purpose().equals("dev")).count();
         return new UploadResponse(dev, rows.size() - dev);
+    }
+
+    /** API-053 문항 고치기. 진행 중이거나 끝난 평가는 시작 때 복사한 내용을 쓰므로 다음 평가부터 적용된다 */
+    public EditResponse edit(String token, String questionId, JsonNode body) {
+        sessions.current(token).require("super_admin");
+        long id = Sessions.parseId(questionId);
+        Edit edit = parser.parseEdit(body);
+        // 행만 잠그면 전체 교체와 교착이 생기고, 같은 질문을 동시에 저장하는 것도 막지 못한다
+        questions.lockForReplace();
+        GoldenQuestion q = questions.findById(id).orElseThrow(() -> new BusinessException(NOT_FOUND));
+        if (!q.updatedAt().toInstant().equals(edit.baseUpdatedAt().toInstant())) {
+            throw new BusinessException(STALE_VERSION);
+        }
+        if (questions.existsByQuestionAndIdNot(edit.question(), id)) {
+            throw new BusinessException(DUPLICATE_QUESTION);
+        }
+        q.edit(edit.question(), edit.expectedAnswer(), edit.requiredFacts(), edit.optionalFacts(),
+                edit.evidenceSpans(), sessions.now());
+        return new EditResponse(Item.of(q, json));
     }
 
     private byte[] read(MultipartFile file) {

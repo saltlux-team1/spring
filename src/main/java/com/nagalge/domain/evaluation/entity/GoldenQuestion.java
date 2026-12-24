@@ -36,6 +36,17 @@ public class GoldenQuestion {
         this.updatedAt = now;
     }
 
+    /** API-053. 용도는 바꾸지 않는다. 사실만 고쳐도 변경 시각을 새로 적는다 */
+    public void edit(String question, String expectedAnswer, String requiredFacts, String optionalFacts,
+                     String evidenceSpans, OffsetDateTime now) {
+        this.question = question;
+        this.expectedAnswer = expectedAnswer;
+        this.requiredFacts = requiredFacts;
+        this.optionalFacts = optionalFacts;
+        this.evidenceSpans = evidenceSpans;
+        this.updatedAt = now;
+    }
+
     public String id() { return id.toString(); }
     public String purpose() { return purpose; }
     public String question() { return question; }
