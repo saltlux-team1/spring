@@ -16,6 +16,8 @@ public final class MaterialDto {
 
     public record FinishCollectionResponse(String materialStatus, long queuedCount) {}
 
+    public record RetryResponse(String materialStatus) {}
+
     // 파일 정보와 처리 상태만 담는다. 내용·저장 위치는 넣지 않는다
     // status: pending | extracting | masking | indexing | graph_extracting | succeeded | failed
     public record MaterialItem(String id, String fileName, String fileFormat, long sizeBytes, String origin,

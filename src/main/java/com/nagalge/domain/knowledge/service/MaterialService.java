@@ -10,6 +10,7 @@ import com.nagalge.domain.handover.repository.HandoverRepository;
 import com.nagalge.domain.knowledge.dto.MaterialDto;
 import com.nagalge.domain.knowledge.entity.HandoverMaterial;
 import com.nagalge.domain.knowledge.repository.HandoverMaterialRepository;
+import com.nagalge.domain.knowledge.repository.MaterialJobRepository;
 import com.nagalge.global.exception.BusinessException;
 import com.nagalge.global.response.FieldErrorDetail;
 import lombok.RequiredArgsConstructor;
@@ -40,6 +41,7 @@ public class MaterialService {
     private final Sessions sessions;
     private final HandoverRepository cases;
     private final HandoverMaterialRepository materialRepository;
+    private final MaterialJobRepository jobs;
     private final MaterialStorage storage;
 
     private record Upload(String name, long size, String hash, MultipartFile file) {}
@@ -151,6 +153,35 @@ public class MaterialService {
 
                     h.materialStatus = "processing";
                     return new MaterialDto.FinishCollectionResponse("processing", queued);
+                });
+    }
+
+    // API-025 실패 파일 다시 처리: A·A'와 그 건의 C(직접 작성 전에도)가 실패한 파일 하나만 다시 접수한다
+    public MaterialDto.RetryResponse retry(String token, String handoverId, String materialId, UUID key) {
+        if (token == null) throw new BusinessException(UNAUTHENTICATED);
+        long caseKey = Sessions.parseId(handoverId);
+        long materialKey = Sessions.parseId(materialId);
+        cases.lockHandover(caseKey);
+        Member m = sessions.current(token);
+        Handover h = participant(caseKey, m);
+        String role = h.role(m);
+        if (!role.equals("supervisor") && !writes(role)) throw new BusinessException(FORBIDDEN);
+        long companyKey = Long.parseLong(h.company.id());
+
+        return sessions.once(m, "material/" + handoverId + "/retry", key, Map.of("materialId", materialId),
+                MaterialDto.RetryResponse.class, () -> {
+                    requireDrafting(h);
+                    HandoverMaterial target = materialRepository.findByIdAndHandoverId(materialKey, caseKey);
+                    if (target == null) throw new BusinessException(NOT_FOUND);
+                    // 두 사람이 눌러도 한 번만 다시 처리한다
+                    if (!jobs.isRetrying(companyKey, caseKey, materialKey)) {
+                        if (!"failed".equals(target.getStatus())
+                                || !jobs.requeueFailed(companyKey, caseKey, materialKey))
+                            throw new BusinessException(NOT_RETRYABLE);
+                        jobs.setStatus(materialKey, "pending", null);
+                        h.materialStatus = "processing";
+                    }
+                    return new MaterialDto.RetryResponse("processing");
                 });
     }
 

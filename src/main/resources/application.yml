@@ -66,3 +66,17 @@ nagalge:
     dir: ${NAGALGE_STORAGE_DIR:${java.io.tmpdir}/nagalge-materials}
   internal:
     ai-service-token: ${AI_SERVICE_TOKEN:}
+  # AI 서버. 주소가 없으면(false) AI 서버를 부르는 작업(자료 처리 등)을 켜지 않는다
+  ai:
+    base-url: ${AI_BASE_URL:false}
+    backend-service-token: ${BACKEND_SERVICE_TOKEN:}
+  # 자료 처리 (JOB-02)
+  material:
+    chunk-size: 800      # 조각 하나의 글자 수
+    chunk-overlap: 100   # 앞 조각과 겹치는 글자 수
+    # 처리를 마친 원본을 지울지. 되살릴 수 없으므로 그래프 추출을 붙이고 확인한 뒤 true로 바꾼다
+    delete-originals: ${MATERIAL_DELETE_ORIGINALS:false}
+  # 글자 뽑기 도구. tools/kordoc에서 npm ci로 설치한다
+  kordoc:
+    node: ${NODE_COMMAND:node}
+    timeout: 30m

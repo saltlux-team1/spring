@@ -41,12 +41,25 @@ public class LocalMaterialStorage implements MaterialStorage {
     }
 
     @Override
+    public Path file(String path) {
+        return resolve(path);
+    }
+
+    @Override
     public void delete(String path) {
+        // 남은 파일은 건을 닫을 때 폴더째 지운다
+        remove(path);
+    }
+
+    @Override
+    public boolean remove(String path) {
+        Path target = resolve(path);
         try {
-            Files.deleteIfExists(resolve(path));
+            Files.deleteIfExists(target);
         } catch (IOException ignored) {
-            // 남은 파일은 건을 닫을 때 폴더째 지운다
+            // 아래에서 남았는지 확인한다
         }
+        return Files.notExists(target);
     }
 
     @Override
