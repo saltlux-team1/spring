@@ -25,6 +25,7 @@ public class GraphExtractionService {
     public GraphExtractionService(GraphPersistenceService persistence) {
         this.persistence = persistence;
         var http = HttpClient.newBuilder()
+                .version(HttpClient.Version.HTTP_1_1)
                 .connectTimeout(Duration.ofSeconds(5))
                 .followRedirects(HttpClient.Redirect.NEVER)
                 .build();
@@ -37,8 +38,15 @@ public class GraphExtractionService {
             URI aiServer, String serviceToken, String runScope, String traceId,
             GraphExtractionRequest request, MaterialSource material
     ) {
+        var response = extract(aiServer, serviceToken, runScope, traceId, request);
+        return new Outcome(persistence.saveDraft(request, response, material), response.aiCalls());
+    }
+
+    GraphExtractionResponse extract(
+            URI aiServer, String serviceToken, String runScope, String traceId, GraphExtractionRequest request
+    ) {
         if (request.chunks().isEmpty() || request.questions().isEmpty()) {
-            return new Outcome(new SaveResult(0, List.of()), List.of());
+            return new GraphExtractionResponse(List.of(), List.of());
         }
 
         URI endpoint = extractionEndpoint(aiServer);
@@ -58,11 +66,16 @@ public class GraphExtractionService {
                 .toEntity(GraphExtractionResponse.class);
 
         if (httpResponse.getStatusCode() != HttpStatus.OK) {
-            throw new IllegalStateException("Graph extraction did not return HTTP 200");
+            throw MaterialProcessException.invalidAiOutput();
         }
-        var response = Objects.requireNonNull(httpResponse.getBody(), "The graph extraction response was empty");
-        var aiCalls = List.copyOf(Objects.requireNonNull(response.aiCalls(), "aiCalls"));
-        return new Outcome(persistence.saveDraft(request, response, material), aiCalls);
+        var response = httpResponse.getBody();
+        if (response == null || response.facts() == null || response.aiCalls() == null
+                || response.aiCalls().stream().anyMatch(Objects::isNull)) {
+            throw MaterialProcessException.invalidAiOutput();
+        }
+        return new GraphExtractionResponse(
+                response.facts(), List.copyOf(response.aiCalls())
+        );
     }
 
     private static URI extractionEndpoint(URI server) {

@@ -26,7 +26,8 @@ class TextExtractorTest {
     private ExtractedText kordoc(String script, String output, Duration timeout, Runnable stillMine) throws Exception {
         Path cli = Files.writeString(dir.resolve("kordoc.sh"), script);
         Path file = Files.writeString(dir.resolve("file"), output);
-        return new KordocParser("/bin/sh", cli.toString(), timeout, new JsonMapper()).parse(file, stillMine);
+        String shell = System.getenv().getOrDefault("TEST_KORDOC_SHELL", "/bin/sh");
+        return new KordocParser(shell, cli.toString(), timeout, new JsonMapper()).parse(file, stillMine);
     }
 
     private static String code(org.junit.jupiter.api.function.Executable work) {

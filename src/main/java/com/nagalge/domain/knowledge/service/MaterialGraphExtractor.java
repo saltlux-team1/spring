@@ -1,8 +1,9 @@
 package com.nagalge.domain.knowledge.service;
 
-// 임시 그래프 추출(KG-001, IAPI-002)을 붙이는 자리. 구현한 빈이 있으면 색인 다음에 부른다.
-// 저장된 조각(chunks)을 읽어 쓰고, 다시 불려도 결과가 한 벌이어야 한다.
-// 실패하면 MaterialProcessException을 던진다.
+import com.nagalge.domain.knowledge.repository.MaterialJobRepository.MaterialJob;
+import com.nagalge.domain.knowledge.service.GraphPersistenceService.MaterialSource;
+
+// 색인된 자료의 조각을 읽어 임시 그래프에 반영한다.
 public interface MaterialGraphExtractor {
-    void extract(long companyId, long handoverId, long materialId);
+    void extract(MaterialJob job, MaterialSource material);
 }
