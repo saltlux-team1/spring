@@ -63,6 +63,19 @@ public class MaterialController {
         return materialService.finishCollection(token, handoverId, parseKey(key));
     }
 
+    // API-025 실패 파일 다시 처리
+    @PostMapping("/materials/{materialId}/retry")
+    @ResponseStatus(HttpStatus.ACCEPTED)
+    @Operation(operationId = "retryMaterial", summary = "실패 파일 다시 처리")
+    public MaterialDto.RetryResponse retry(
+            @AuthenticationPrincipal String token,
+            @PathVariable String handoverId,
+            @PathVariable String materialId,
+            @Parameter(schema = @Schema(type = "string", format = "uuid"))
+            @RequestHeader(IDEMPOTENCY_KEY) String key) {
+        return materialService.retry(token, handoverId, materialId, parseKey(key));
+    }
+
     private static UUID parseKey(String key) {
         String value = key.strip();
         if (!UUID_FORMAT.matcher(value).matches()) {
