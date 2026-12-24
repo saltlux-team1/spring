@@ -57,4 +57,11 @@ public class GoldenSetController {
             @RequestBody JsonNode body) {
         return goldenSets.edit(token, goldenQuestionId, body);
     }
+
+    @DeleteMapping("/golden-questions/{goldenQuestionId}")
+    @Operation(operationId = "deleteGoldenQuestion", summary = "골든셋 문항 삭제")
+    @ResponseStatus(HttpStatus.NO_CONTENT)
+    public void delete(@AuthenticationPrincipal String token, @PathVariable String goldenQuestionId) {
+        goldenSets.delete(token, goldenQuestionId);
+    }
 }

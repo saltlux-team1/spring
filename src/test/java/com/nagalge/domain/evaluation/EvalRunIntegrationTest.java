@@ -8,6 +8,8 @@ import com.nagalge.domain.account.entity.Member;
 import com.nagalge.domain.account.repository.AccountRepository;
 import com.nagalge.domain.account.repository.CompanyRepository;
 import com.nagalge.domain.account.service.AccountService;
+import com.nagalge.domain.evaluation.entity.EvalResult;
+import com.nagalge.domain.evaluation.repository.EvalResultRepository;
 import com.nagalge.domain.notification.service.MailSender;
 
 import jakarta.servlet.http.Cookie;
@@ -20,11 +22,15 @@ import org.springframework.jdbc.core.JdbcTemplate;
 import org.springframework.mock.web.MockMultipartFile;
 import org.springframework.test.context.bean.override.mockito.MockitoBean;
 import org.springframework.test.web.servlet.*;
+import org.springframework.transaction.PlatformTransactionManager;
+import org.springframework.transaction.TransactionDefinition;
+import org.springframework.transaction.support.TransactionTemplate;
 
 import tools.jackson.databind.ObjectMapper;
 import tools.jackson.databind.node.ArrayNode;
 import tools.jackson.databind.node.ObjectNode;
 
+import java.math.BigDecimal;
 import java.util.*;
 
 @SpringBootTest(
@@ -39,6 +45,8 @@ class EvalRunIntegrationTest {
     @Autowired AccountRepository members;
     @Autowired CompanyRepository companies;
     @Autowired JdbcTemplate jdbc;
+    @Autowired EvalResultRepository results;
+    @Autowired PlatformTransactionManager transactions;
     @MockitoBean MailSender mail;
     private Cookie root;
 
@@ -185,6 +193,29 @@ class EvalRunIntegrationTest {
                 .andExpect(status().is(422))
                 .andExpect(jsonPath("$.businessCode").value("GOLDEN_SET_SHORT"));
         assertThat(jdbc.queryForObject("select count(*) from eval_runs", Long.class)).isZero();
+    }
+
+    @Test
+    @DisplayName("결과를 저장하는 사이 골든셋 문항이 지워져도 결과를 저장하고, 고정한 내용은 남긴다")
+    void questionDeletedWhileSaving() throws Exception {
+        start(root, UUID.randomUUID(), body("dev", "graph")).andExpect(status().isAccepted());
+        long resultId = jdbc.queryForObject("select min(id) from eval_results", Long.class);
+        var saving = new TransactionTemplate(transactions);
+        var deleting = new TransactionTemplate(transactions);
+        deleting.setPropagationBehavior(TransactionDefinition.PROPAGATION_REQUIRES_NEW);
+
+        saving.executeWithoutResult(s -> {
+            EvalResult row = results.findById(resultId).orElseThrow();
+            deleting.executeWithoutResult(d -> jdbc.update("delete from golden_questions where id = "
+                    + "(select golden_question_id from eval_results where id = ?)", resultId));
+            row.failed("답", "[]", BigDecimal.ZERO);
+        });
+
+        Map<String, Object> saved = jdbc.queryForMap(
+                "select golden_question_id, result, question from eval_results where id = ?", resultId);
+        assertThat(saved.get("golden_question_id")).isNull();
+        assertThat(saved.get("result")).isEqualTo("error");
+        assertThat(saved.get("question")).asString().startsWith("질문 0 ");
     }
 
     @Test

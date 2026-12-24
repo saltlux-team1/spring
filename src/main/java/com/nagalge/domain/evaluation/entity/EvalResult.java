@@ -14,7 +14,9 @@ public class EvalResult {
     @Id @GeneratedValue(strategy = GenerationType.IDENTITY)
     private Long id;
     private Long runId;
-    // 골든셋을 다시 올리면 NULL 이 되고, 고정한 내용은 남는다
+    // 골든셋을 다시 올리거나 문항을 지우면 DB 가 NULL 로 바꾸고, 고정한 내용은 남는다.
+    // 결과를 저장할 때 지워진 문항 번호를 다시 쓰지 않게 update 에서 뺀다
+    @Column(updatable = false)
     private Long goldenQuestionId;
     // graph / vector
     private String searchMode;
