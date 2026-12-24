@@ -7,7 +7,7 @@ import lombok.AccessLevel;
 import lombok.Getter;
 import lombok.NoArgsConstructor;
 
-/* 베타봇 근거 (TBL-021). 현재 AI 계약은 승인본 항목과 자료 조각을 지원한다. */
+/* 베타봇 근거 (TBL-021). 현재 AI 서버와 약속한 근거 종류는 승인본 항목(approved_item)과 자료 조각(chunk)을 지원한다. */
 @Entity
 @Getter
 @NoArgsConstructor(access = AccessLevel.PROTECTED)
@@ -30,13 +30,14 @@ public class BetabotEvidence {
         this.evidenceNo = evidenceNo;
         switch (ref.kind()) {
             case chunk -> this.chunkId = Long.valueOf(ref.id());
-            case approved_item -> this.questionId = Long.valueOf(ref.id());
+            case approved_item -> this.questionId = Long.valueOf(ref.id());     // 승인본의 문항 번호
         }
     }
 
     public EvidenceRef reference() {
         if (chunkId != null) return new EvidenceRef(EvidenceKind.chunk, chunkId.toString());
         if (questionId != null) return new EvidenceRef(EvidenceKind.approved_item, questionId.toString());
+
         return null;
     }
 }
