@@ -7,8 +7,23 @@ import org.springframework.data.repository.query.Param;
 
 import java.util.Collection;
 import java.util.List;
+import java.util.UUID;
 
 public interface EvidenceRepository extends JpaRepository<Chunk, Long> {
+
+    @Query(value = """
+            SELECT graph_revision FROM handover_documents
+             WHERE company_id = :companyId AND handover_id = :handoverId AND id = :documentId
+            """, nativeQuery = true)
+    UUID findDocumentGraphRevision(@Param("companyId") Long companyId, @Param("handoverId") Long handoverId,
+                                   @Param("documentId") Long documentId);
+
+    @Query(value = """
+            SELECT id FROM handover_questions
+             WHERE company_id = :companyId AND handover_id = :handoverId AND id IN (:ids)
+            """, nativeQuery = true)
+    List<Long> findQuestionIds(@Param("companyId") Long companyId, @Param("handoverId") Long handoverId,
+                               @Param("ids") Collection<Long> ids);
 
     @Query(value = """
             SELECT c.id AS id,

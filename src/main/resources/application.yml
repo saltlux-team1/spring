@@ -23,6 +23,12 @@ spring:
     hibernate:
       ddl-auto: validate   # 테이블을 자동으로 만들지 않고, 엔티티와 맞는지 확인만 한다
 
+  servlet:
+    multipart:
+      # 파일별 용량은 서비스에서 검사한다. 요청 전체는 multipart 헤더까지 포함해 2GB로 제한한다.
+      max-file-size: -1
+      max-request-size: 2GB
+
   session:
     timeout: 1h
     jdbc:
@@ -30,6 +36,12 @@ spring:
 
 server:
   port: 8080
+  tomcat:
+    # 자료를 한 번에 여러 개 올릴 수 있게 늘린다. 파일도 파라미터 수에 들어가서 둘 다 늘려야 한다 (기본 50개, 1000개)
+    max-part-count: 2000
+    max-parameter-count: 2000
+    # 한글로 된 긴 파일 이름도 받는다 (기본 512B)
+    max-part-header-size: 4KB
 
 # 요청을 허용할 화면(React) 주소. 여러 개면 쉼표로 나눈다
 cors:
@@ -54,6 +66,9 @@ nagalge:
   admin:
     email: ${NAGALGE_ADMIN_EMAIL:}
     password: ${NAGALGE_ADMIN_PASSWORD:}
+  # 자료 원본을 저장하는 폴더
+  storage:
+    dir: ${NAGALGE_STORAGE_DIR:${java.io.tmpdir}/nagalge-materials}
   internal:
     ai-service-token: ${AI_SERVICE_TOKEN:}
     # Spring 이 AI 서버를 부를 때 쓰는 토큰. AI 서버의 값과 같아야 한다
@@ -63,3 +78,14 @@ nagalge:
   ai:
     base-url: ${AI_SERVER_URL:http://localhost:8000}
     timeout: 10s   # AI 서버의 전체 제한 시간(9초)보다 길게 둔다
+  # 자료 처리 (JOB-02)
+  material:
+    enabled: ${MATERIAL_PROCESS_ENABLED:false}   # 자료 처리를 켤지. kordoc을 설치한 뒤 true로 바꾼다
+    chunk-size: 800      # 조각 하나의 글자 수
+    chunk-overlap: 100   # 앞 조각과 겹치는 글자 수
+    # 처리를 마친 원본을 지울지. 되살릴 수 없으므로 그래프 추출을 붙이고 확인한 뒤 true로 바꾼다
+    delete-originals: ${MATERIAL_DELETE_ORIGINALS:false}
+  # 글자 뽑기 도구. tools/kordoc에서 npm ci로 설치한다
+  kordoc:
+    node: ${NODE_COMMAND:node}
+    timeout: 30m

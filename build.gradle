@@ -35,6 +35,10 @@ dependencies {
     implementation 'org.springframework.boot:spring-boot-starter-security'
     implementation 'org.springframework.boot:spring-boot-starter-session-jdbc'
 
+    // 자료에서 글자 뽑기: 웹 문서(html)와 메일(eml). 나머지 형식은 tools/kordoc이 읽는다
+    implementation 'org.jsoup:jsoup:1.24.1'
+    implementation 'org.eclipse.angus:angus-mail'
+
     // Lombok (@Getter, @RequiredArgsConstructor 등)
     compileOnly 'org.projectlombok:lombok'
     annotationProcessor 'org.projectlombok:lombok'

@@ -18,6 +18,15 @@
 `docker compose --profile test up -d test-db`로 별도 PostgreSQL을 시작한다. 테스트 DB도 같은 `sql/schema.sql`로 초기화한다. 테스트는 `TEST_DB_PORT`의 `DB_NAME` 뒤에 `_test`가 붙은 데이터베이스를 사용한다. 테스트 컨테이너를 중지하면 테스트 데이터가 사라진다.
 
 
+## 자료 처리 켜기
+
+[수집 끝내기]를 누른 자료는 글자 뽑기, 개인정보 가리기, 조각 나누기, 임베딩 순서로 처리한다. 켜려면 두 가지가 필요하다.
+
+1. Node.js 20 이상을 설치하고 `cd tools/kordoc && npm ci`를 한 번 한다. 그림을 처음 읽을 때 글자 인식 모델(약 18MB)을 내려받는다. 문서는 밖으로 나가지 않는다.
+2. `.env`에 `MATERIAL_PROCESS_ENABLED=true`와 `BACKEND_SERVICE_TOKEN`을 적고 AI 서버를 켠다. AI 서버 주소는 `AI_SERVER_URL`로 바꾼다. `MATERIAL_PROCESS_ENABLED`가 없으면 자료 처리가 돌지 않는다.
+
+처리를 마친 원본은 지금 지우지 않는다. 그래프 추출(`MaterialGraphExtractor`)을 붙이고 확인한 뒤 `MATERIAL_DELETE_ORIGINALS=true`로 켠다.
+
 ## 패키지 구조
 
 ```text

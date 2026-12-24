@@ -49,6 +49,13 @@ public class Sessions {
         return member;
     }
 
+    @Transactional(readOnly = true)
+    public Member currentForRead(String principal) {
+        if (principal == null) throw new BusinessException(UNAUTHENTICATED);
+        return accounts.findById(Long.valueOf(principal))
+                .orElseThrow(() -> new BusinessException(UNAUTHENTICATED));
+    }
+
     @Scheduled(fixedDelay = 60000)
     public void expire() {
         results.deleteByExpiresAtLessThanEqual(now());
@@ -82,7 +89,7 @@ public class Sessions {
         }
         T value = work.get();
         String caseId = value instanceof CaseResult result ? result.caseId() : null;
-        if (op.startsWith("direct/") || op.startsWith("declare/")) caseId = op.split("/")[1];
+        if (op.startsWith("direct/") || op.startsWith("declare/") || op.startsWith("material/")) caseId = op.split("/")[1];
         var ref = json.createObjectNode();
         ref.put("handoverId", caseId);
         ref.set("body", json.valueToTree(value));
