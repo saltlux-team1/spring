@@ -28,7 +28,7 @@ public class EvidenceDto {
         }
     }
 
-    /* 근거 종류. 지금은 chunk 만 돌려준다 (approved_item 은 승인본이 생긴 뒤) */
+    /* approved_item의 ID는 승인본에 들어 있는 건 양식 문항의 ID다. */
     public enum EvidenceKind {
         chunk, approved_item
     }

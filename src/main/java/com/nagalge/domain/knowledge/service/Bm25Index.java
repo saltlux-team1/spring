@@ -1,5 +1,6 @@
 package com.nagalge.domain.knowledge.service;
 
+import com.nagalge.domain.knowledge.dto.EvidenceDto.Candidate;
 import com.nagalge.domain.knowledge.repository.EvidenceRepository;
 import com.nagalge.domain.knowledge.repository.EvidenceRepository.ChunkText;
 import org.apache.lucene.analysis.TokenStream;
@@ -60,18 +61,53 @@ public class Bm25Index {
     public List<Hit> search(Long companyId, Long handoverId, String queryText, int limit) {
         try {
             IndexSearcher searcher = searcher(companyId, handoverId);
-            BooleanQuery.Builder query = new BooleanQuery.Builder();
-            // 같은 단어가 여러 번 나와도 한 번만 센다
-            words(queryText).stream().distinct().limit(IndexSearcher.getMaxClauseCount())
-                    .forEach(word -> query.add(new TermQuery(new Term(TEXT, word)), BooleanClause.Occur.SHOULD));
             List<Hit> hits = new ArrayList<>();
-            for (ScoreDoc hit : searcher.search(query.build(), limit).scoreDocs) {
+            for (ScoreDoc hit : searcher.search(query(queryText), limit).scoreDocs) {
                 hits.add(new Hit(searcher.storedFields().document(hit.doc).getField(ID).numericValue().longValue(), hit.score));
             }
             return hits;
         } catch (IOException e) {
             throw new UncheckedIOException(e);
         }
+    }
+
+    List<Candidate> searchApproved(List<Candidate> candidates, String queryText, int limit) {
+        if (candidates.isEmpty()) return List.of();
+        // 승인 근거만 색인에 넣어 검색 순위나 limit에 미승인 자료가 영향을 주지 않게 한다.
+        try (var directory = new ByteBuffersDirectory()) {
+            try (var writer = new IndexWriter(directory, new IndexWriterConfig())) {
+                for (int i = 0; i < candidates.size(); i++) {
+                    writer.addDocument(document(i, candidates.get(i).text()));
+                }
+            }
+            try (var reader = DirectoryReader.open(directory)) {
+                var searcher = new IndexSearcher(reader);
+                var results = new ArrayList<Candidate>();
+                for (ScoreDoc hit : searcher.search(query(queryText), limit).scoreDocs) {
+                    int index = searcher.storedFields().document(hit.doc).getField(ID).numericValue().intValue();
+                    var candidate = candidates.get(index);
+                    results.add(new Candidate(candidate.evidence(), candidate.text(), candidate.source(), hit.score,
+                            candidate.docId(), candidate.startChar(), candidate.endChar()));
+                }
+                return results;
+            }
+        } catch (IOException e) {
+            throw new UncheckedIOException(e);
+        }
+    }
+
+    private static Query query(String text) {
+        var query = new BooleanQuery.Builder();
+        words(text).stream().distinct().limit(IndexSearcher.getMaxClauseCount())
+                .forEach(word -> query.add(new TermQuery(new Term(TEXT, word)), BooleanClause.Occur.SHOULD));
+        return query.build();
+    }
+
+    private static Document document(long id, String text) {
+        var document = new Document();
+        document.add(new StoredField(ID, id));
+        document.add(new TextField(TEXT, new Words(words(text))));
+        return document;
     }
 
     static List<String> words(String text) {
@@ -103,10 +139,7 @@ public class Bm25Index {
         ByteBuffersDirectory memory = new ByteBuffersDirectory();
         try (IndexWriter writer = new IndexWriter(memory, new IndexWriterConfig())) {
             for (ChunkText chunk : evidenceRepository.findTexts(companyId, handoverId)) {
-                Document document = new Document();
-                document.add(new StoredField(ID, chunk.getId()));
-                document.add(new TextField(TEXT, new Words(words(chunk.getContent()))));
-                writer.addDocument(document);
+                writer.addDocument(document(chunk.getId(), chunk.getContent()));
             }
         }
         DirectoryReader reader = DirectoryReader.open(memory);

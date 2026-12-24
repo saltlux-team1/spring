@@ -10,6 +10,7 @@ public record RunScope(
         String runId        // run-beta-{handoverId}-{traceId}
 ) {
     public static final String FIND_EVIDENCE = "find_evidence";
+    public static final String FIND_APPROVED_EVIDENCE = "find_approved_evidence";
 
     public boolean allows(String action, String companyId, String handoverId, String runId) {
 

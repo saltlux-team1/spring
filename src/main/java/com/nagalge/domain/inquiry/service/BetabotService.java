@@ -7,7 +7,6 @@ import com.nagalge.domain.account.service.Sessions;
 import com.nagalge.domain.handover.entity.Handover;
 import com.nagalge.domain.handover.repository.HandoverRepository;
 import com.nagalge.domain.inquiry.dto.BetaAnswerDto;
-import com.nagalge.domain.inquiry.dto.BetaAnswerDto.EvidenceRef;
 import com.nagalge.domain.inquiry.dto.BetaAnswerDto.Turn;
 import com.nagalge.domain.inquiry.dto.BetabotDto.*;
 import com.nagalge.domain.inquiry.entity.BetabotEvidence;
@@ -15,8 +14,10 @@ import com.nagalge.domain.inquiry.entity.BetabotMessage;
 import com.nagalge.domain.inquiry.repository.AiCallRepository;
 import com.nagalge.domain.inquiry.repository.BetabotMessageRepository;
 import com.nagalge.domain.inquiry.repository.BetabotMessageRepository.InquiryRow;
-import com.nagalge.domain.knowledge.repository.EvidenceRepository;
-import com.nagalge.domain.knowledge.repository.EvidenceRepository.ChunkRow;
+import com.nagalge.domain.knowledge.dto.EvidenceDto.EvidenceKind;
+import com.nagalge.domain.knowledge.dto.EvidenceDto.EvidenceRef;
+import com.nagalge.domain.knowledge.service.ApprovedEvidenceService;
+import com.nagalge.domain.knowledge.service.ApprovedEvidenceService.ApprovedCandidate;
 import com.nagalge.global.exception.BusinessException;
 import com.nagalge.global.exception.ErrorCode;
 import org.slf4j.Logger;
@@ -29,9 +30,7 @@ import java.time.OffsetDateTime;
 import java.time.ZoneOffset;
 import java.util.*;
 import java.util.concurrent.ConcurrentHashMap;
-import java.util.function.Function;
 import java.util.stream.Collectors;
-import java.util.stream.Stream;
 
 /**
  * 베타봇 대화 보기 (API-044)와 묻기 (API-045).
@@ -48,7 +47,7 @@ public class BetabotService {
     private final Sessions sessions;
     private final HandoverRepository handoverRepository;
     private final BetabotMessageRepository betabotMessageRepository;
-    private final EvidenceRepository evidenceRepository;
+    private final ApprovedEvidenceService approvedEvidenceService;
     private final AiCallRepository aiCallRepository;
     private final BetaAnswerClient betaAnswerClient;
     private final TransactionTemplate transactionTemplate;
@@ -60,14 +59,14 @@ public class BetabotService {
             Sessions sessions,
             HandoverRepository handoverRepository,
             BetabotMessageRepository betabotMessageRepository,
-            EvidenceRepository evidenceRepository,
+            ApprovedEvidenceService approvedEvidenceService,
             AiCallRepository aiCallRepository,
             BetaAnswerClient betaAnswerClient,
             TransactionTemplate transactionTemplate) {
         this.sessions = sessions;
         this.handoverRepository = handoverRepository;
         this.betabotMessageRepository = betabotMessageRepository;
-        this.evidenceRepository = evidenceRepository;
+        this.approvedEvidenceService = approvedEvidenceService;
         this.aiCallRepository = aiCallRepository;
         this.betaAnswerClient = betaAnswerClient;
         this.transactionTemplate = transactionTemplate;
@@ -87,7 +86,7 @@ public class BetabotService {
     public Messages list(String token, String handoverId) {
 
         Member member = sessions.current(token);
-        Handover handover = published(member, handoverId);
+        published(member, handoverId);
 
         Long id = Long.valueOf(handoverId);
         List<BetabotMessage> messages = betabotMessageRepository
@@ -97,16 +96,23 @@ public class BetabotService {
                         BetabotMessage.ERROR
                 );
 
-        Map<Long, ChunkRow> chunks = findChunks(
-                Long.valueOf(handover.company.id()),
-                id,
-                messages.stream().flatMap(this::chunkIds).collect(Collectors.toSet())
-        );
+        // 답마다 쓴 승인본이 다를 수 있다. 같은 승인본은 한 번만 찾는다
+        Map<Long, Map<EvidenceRef, ApprovedCandidate>> allowed = new HashMap<>();
+        for (BetabotMessage message : messages) {
+            if (BetabotMessage.ANSWERED.equals(message.getResult()) && !message.getEvidences().isEmpty())
+                allowed.computeIfAbsent(message.getDocumentId(), documentId -> findAllowed(message));
+        }
+
         Map<Long, Long> inquiryIds = betabotMessageRepository.findInquiries(id).stream()
                 .collect(Collectors.toMap(InquiryRow::getMessageId, InquiryRow::getInquiryId));
 
         List<Message> items = messages.stream()
-                .map(message -> toMessage(message, chunks, List.of(), inquiryIds.get(message.getId())))
+                .map(message -> toMessage(
+                        message,
+                        allowed.getOrDefault(message.getDocumentId(), Map.of()),
+                        List.of(),
+                        inquiryIds.get(message.getId())
+                ))
                 .toList();
 
         return new Messages(items);
@@ -151,18 +157,28 @@ public class BetabotService {
             throw new BusinessException(QUESTION_TOO_LONG);
 
         BetabotMessage old = find(member, handoverId, body);
-        if (old != null && !old.failed()) return new Ready(view(old, List.of()), null, null, null, null);
+        if (old != null && !old.failed()) return new Ready(viewSaved(old), null, null, null, null);
 
         Long companyId = Long.valueOf(handover.company.id());
         Long documentId = betabotMessageRepository.findLatestDocumentId(companyId, Long.valueOf(handoverId));
         if (documentId == null) throw new BusinessException(NOT_PUBLISHED);
 
-        List<Turn> history = betabotMessageRepository
-                .findTop6ByHandoverIdAndMemberIdAndResultOrderByAskedAtDescIdDesc(
-                        Long.valueOf(handoverId), Long.valueOf(member.id()), BetabotMessage.ANSWERED)
-                .reversed().stream()
-                .map(m -> new Turn(m.getQuestion(), m.getAnswer()))
-                .toList();
+        List<BetabotMessage> previous = betabotMessageRepository
+                .findTop6ByHandoverIdAndMemberIdAndDocumentIdAndResultOrderByAskedAtDescIdDesc(
+                        Long.valueOf(handoverId),
+                        Long.valueOf(member.id()),
+                        documentId,
+                        BetabotMessage.ANSWERED
+                );
+        List<Turn> history = List.of();
+
+        if (!previous.isEmpty()) {
+            var allowed = approvedEvidenceService.find(companyId, Long.parseLong(handoverId), documentId);
+            history = previous.reversed().stream()
+                    .filter(message -> hasApprovedSources(message, allowed))
+                    .map(message -> new Turn(message.getQuestion(), message.getAnswer()))
+                    .toList();
+        }
 
         return new Ready(null, companyId, documentId, sessions.now(), history);
     }
@@ -173,33 +189,41 @@ public class BetabotService {
         Member member = sessions.current(token);
         published(member, handoverId);
         BetabotMessage message = find(member, handoverId, body);
-        if (message != null && !message.failed()) return view(message, List.of());
+        if (message != null && !message.failed()) return viewSaved(message);
         if (message == null) message = newMessage(member, handoverId, body, ready);
 
-        // AI 가 준 근거 중 이 건에 실제로 있는 조각만 쓴다. 남은 근거가 없으면 모름으로 바꾼다
-        Map<Long, ChunkRow> found = findChunks(ready.companyId(), Long.valueOf(handoverId), Stream.concat(
-                response.evidence().stream(), response.conflicts().stream().flatMap(c -> c.evidence().stream())));
-        Map<Long, Integer> numbers = new LinkedHashMap<>();
-        if (BetabotMessage.ANSWERED.equals(response.verdict())) number(response.evidence(), found, numbers);
-        boolean answered = !numbers.isEmpty();
-        String result = !answered && BetabotMessage.ANSWERED.equals(response.verdict())
-                ? BetabotMessage.UNKNOWN : response.verdict();
+        // AI가 돌려준 출처도 질문을 받을 때 선택한 승인본의 근거인지 확인한다.
+        boolean proposedAnswer = BetabotMessage.ANSWERED.equals(response.verdict());
+        Map<EvidenceRef, ApprovedCandidate> allowed = proposedAnswer && !response.evidence().isEmpty()
+                ? approvedEvidenceService.find(ready.companyId(), Long.parseLong(handoverId), ready.documentId()) : Map.of();
+        List<EvidenceRef> sources = approvedRefs(response.evidence(), allowed);
+        boolean answered = proposedAnswer && !sources.isEmpty();
+        String result = !answered && proposedAnswer ? BetabotMessage.UNKNOWN : response.verdict();
 
         message.finish(ready.documentId(), ready.askedAt(), result, answered ? response.answer() : null, elapsed);
-        for (var entry : numbers.entrySet()) message.addEvidence(entry.getValue(), entry.getKey());
+        Map<EvidenceRef, Integer> numbers = new LinkedHashMap<>();
+        if (answered) {
+            for (var ref : sources) {
+                int no = numbers.size() + 1;
+                numbers.put(ref, no);
+                message.addEvidence(no, ref);
+            }
+        }
         betabotMessageRepository.saveAndFlush(message);
         aiCallRepository.save(ready.companyId(), Long.valueOf(handoverId), message.getId(), response);
 
         List<Conflict> conflicts = new ArrayList<>();
         if (answered) {
             for (var conflict : response.conflicts()) {
-                List<Long> ids = number(conflict.evidence(), found, numbers);
-                if (!ids.isEmpty())
+                var refs = approvedRefs(conflict.evidence(), allowed);
+                if (!refs.isEmpty()) {
                     conflicts.add(new Conflict(conflict.value(),
-                            ids.stream().map(id -> evidence(numbers.get(id), found.get(id))).toList()));
+                            refs.stream().map(ref -> evidence(numbers.computeIfAbsent(ref, key -> numbers.size() + 1),
+                                    allowed.get(ref))).toList()));
+                }
             }
         }
-        return view(message, conflicts);
+        return view(message, allowed, conflicts);
     }
 
     /* AI 장애는 오류로만 남긴다. 남기지 못해도 원래 오류를 그대로 돌려준다 */
@@ -244,67 +268,76 @@ public class BetabotService {
                 body.clientQuestionId(), body.question());
     }
 
-    /* 확인된 근거에 1부터 번호를 붙인다. 이미 번호가 있는 조각은 그 번호를 쓴다 */
-    private List<Long> number(List<EvidenceRef> refs, Map<Long, ChunkRow> found, Map<Long, Integer> numbers) {
-        List<Long> ids = chunkIds(refs.stream()).filter(found::containsKey).distinct().toList();
-        for (Long id : ids) numbers.putIfAbsent(id, numbers.size() + 1);
-        return ids;
+    private static List<EvidenceRef> approvedRefs(List<BetaAnswerDto.EvidenceRef> refs,
+                                                  Map<EvidenceRef, ApprovedCandidate> allowed) {
+        var approved = new LinkedHashSet<EvidenceRef>();
+        for (var ref : refs) {
+            if (ref == null || ref.id() == null) return List.of();
+            EvidenceKind kind;
+            if ("chunk".equals(ref.kind())) kind = EvidenceKind.chunk;
+            else if ("approved_item".equals(ref.kind())) kind = EvidenceKind.approved_item;
+            else return List.of();
+            var key = new EvidenceRef(kind, ref.id());
+            if (!allowed.containsKey(key)) return List.of();
+            approved.add(key);
+        }
+        return List.copyOf(approved);
     }
 
-    private Stream<Long> chunkIds(Stream<EvidenceRef> refs) {
-        return refs.filter(ref -> "chunk".equals(ref.kind()) && ref.id() != null && ref.id().matches("[1-9][0-9]{0,17}"))
-                .map(ref -> Long.valueOf(ref.id()));
+    private static Evidence evidence(int no, ApprovedCandidate approved) {
+        return new Evidence(no, approved.candidate().evidence().kind().name(), approved.label());
     }
 
-    private Stream<Long> chunkIds(BetabotMessage message) {
-        return message.getEvidences().stream()
-                .map(BetabotEvidence::getChunkId)
-                .filter(Objects::nonNull);
+    /* 답을 보여주려면 근거가 모두 그 답의 승인본에 있어야 한다 */
+    private static boolean hasApprovedSources(BetabotMessage message, Map<EvidenceRef, ApprovedCandidate> allowed) {
+        return !message.getEvidences().isEmpty() && message.getEvidences().stream()
+                .map(BetabotEvidence::reference)
+                .allMatch(ref -> ref != null && allowed.containsKey(ref));
     }
 
-    private Map<Long, ChunkRow> findChunks(Long companyId, Long handoverId, Stream<EvidenceRef> refs) {
-        return findChunks(companyId, handoverId, chunkIds(refs).collect(Collectors.toSet()));
+    /* 이 답을 할 때 쓴 승인본의 근거. 근거가 없는 답이면 찾지 않는다 */
+    private Map<EvidenceRef, ApprovedCandidate> findAllowed(BetabotMessage message) {
+
+        if (!BetabotMessage.ANSWERED.equals(message.getResult()) || message.getEvidences().isEmpty())
+            return Map.of();
+
+        return approvedEvidenceService.find(
+                message.getCompanyId(),
+                message.getHandoverId(),
+                message.getDocumentId()
+        );
     }
 
-    private Map<Long, ChunkRow> findChunks(Long companyId, Long handoverId, Collection<Long> ids) {
-        if (ids.isEmpty()) return Map.of();
-        return evidenceRepository.findChunks(companyId, handoverId, ids).stream()
-                .collect(Collectors.toMap(ChunkRow::getId, Function.identity()));
-    }
-
-    private Evidence evidence(int no, ChunkRow chunk) {
-        return new Evidence(no, "chunk", chunk.getFileName() + " > " + chunk.getLocation());
+    private Answer viewSaved(BetabotMessage message) {
+        return view(message, findAllowed(message), List.of());
     }
 
     /* 다른 값(conflicts)은 저장할 칸이 없어 처음 답할 때만 준다 */
-    private Answer view(BetabotMessage message, List<Conflict> conflicts) {
+    private Answer view(BetabotMessage message, Map<EvidenceRef, ApprovedCandidate> allowed, List<Conflict> conflicts) {
 
-        Map<Long, ChunkRow> chunks = findChunks(
-                message.getCompanyId(),
-                message.getHandoverId(),
-                chunkIds(message).toList()
-        );
         Long inquiryId = betabotMessageRepository.findInquiryId(message.getId());
 
-        return new Answer(toMessage(message, chunks, conflicts, inquiryId));
+        return new Answer(toMessage(message, allowed, conflicts, inquiryId));
     }
 
     private Message toMessage(
             BetabotMessage message,
-            Map<Long, ChunkRow> chunks,
+            Map<EvidenceRef, ApprovedCandidate> allowed,
             List<Conflict> conflicts,
             Long inquiryId
     ) {
-        List<Evidence> evidences = message.getEvidences().stream()
-                .filter(e -> chunks.containsKey(e.getChunkId()))
-                .map(e -> evidence(e.getEvidenceNo(), chunks.get(e.getChunkId())))
+        boolean answered = BetabotMessage.ANSWERED.equals(message.getResult());
+        boolean showAnswer = answered && hasApprovedSources(message, allowed);
+
+        List<Evidence> evidences = !showAnswer ? List.of() : message.getEvidences().stream()
+                .map(e -> evidence(e.getEvidenceNo(), allowed.get(e.reference())))
                 .toList();
 
         return new Message(
                 message.getId().toString(),
                 message.getQuestion(),
-                message.getResult(),
-                message.getAnswer(),
+                answered && !showAnswer ? BetabotMessage.UNKNOWN : message.getResult(),
+                showAnswer ? message.getAnswer() : null,
                 evidences,
                 conflicts,
                 message.getAskedAt().withOffsetSameInstant(ZoneOffset.ofHours(9)),
