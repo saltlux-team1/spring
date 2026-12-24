@@ -1,0 +1,11 @@
+{
+  "name": "nagalge-kordoc",
+  "private": true,
+  "description": "자료에서 글자를 뽑는 도구. Spring이 명령으로 실행한다",
+  "engines": {
+    "node": ">=20"
+  },
+  "dependencies": {
+    "kordoc": "4.26.6"
+  }
+}
