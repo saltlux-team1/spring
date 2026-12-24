@@ -32,3 +32,6 @@ uploads/
 ### OS ###
 .DS_Store
 Thumbs.db
+
+### kordoc (tools/kordoc) ###
+node_modules/

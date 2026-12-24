@@ -9,8 +9,10 @@ import java.time.OffsetDateTime;
 import java.util.*;
 
 import jakarta.persistence.*;
+import org.hibernate.annotations.DynamicUpdate;
 
 @Entity
+@DynamicUpdate
 @Table(name = "handovers")
 public class Handover {
     @Id @GeneratedValue(strategy = GenerationType.IDENTITY)

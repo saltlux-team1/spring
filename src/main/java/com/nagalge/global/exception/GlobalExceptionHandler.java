@@ -19,6 +19,9 @@ import org.springframework.web.bind.annotation.PathVariable;
 import org.springframework.web.bind.annotation.RestControllerAdvice;
 import org.springframework.web.method.annotation.HandlerMethodValidationException;
 import org.springframework.web.method.annotation.MethodArgumentTypeMismatchException;
+import org.springframework.web.multipart.MaxUploadSizeExceededException;
+import org.springframework.web.multipart.MultipartException;
+import org.springframework.web.multipart.support.MissingServletRequestPartException;
 import org.springframework.web.servlet.resource.NoResourceFoundException;
 
 import java.util.ArrayList;
@@ -37,7 +40,8 @@ public class GlobalExceptionHandler {
     @ExceptionHandler(BusinessException.class)
     public ResponseEntity<ErrorResponse> handleBusiness(BusinessException e) {
         log.info("업무 예외: {}", e.getErrorCode());
-        return respond(e.getErrorCode());
+        ErrorCode code = e.getErrorCode();
+        return ResponseEntity.status(code.getStatus()).body(ErrorResponse.of(code, e.getErrors()));
     }
 
     /** @Valid 검사에 걸림. 본문(JSON)과 폼 입력을 모두 받는다 */
@@ -89,6 +93,17 @@ public class GlobalExceptionHandler {
     @ExceptionHandler(MissingRequestHeaderException.class)
     public ResponseEntity<ErrorResponse> handleMissingHeader(MissingRequestHeaderException e) {
         return respondInvalid(List.of(new FieldErrorDetail(e.getHeaderName(), "required")));
+    }
+
+    @ExceptionHandler(MissingServletRequestPartException.class)
+    public ResponseEntity<ErrorResponse> handleMissingPart(MissingServletRequestPartException e) {
+        return respondInvalid(List.of(new FieldErrorDetail(e.getRequestPartName(), "required")));
+    }
+
+    @ExceptionHandler(MultipartException.class)
+    public ResponseEntity<ErrorResponse> handleMultipart(MultipartException e) {
+        String reason = e instanceof MaxUploadSizeExceededException ? "out_of_range" : "invalid_format";
+        return respondInvalid(List.of(new FieldErrorDetail("files", reason)));
     }
 
     /** JSON 문법이 틀렸거나 JSON 이 아닌 본문을 보냄 */
