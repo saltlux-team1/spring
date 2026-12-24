@@ -118,7 +118,7 @@ class DraftFullFlowVerificationTest {
     }
 
     private String status(UUID round) {
-        return jdbc.queryForObject("select status from jobs where round_key = ?", String.class, round);
+        return jdbc.queryForObject("select status from jobs where round_key = ? and kind = 'draft'", String.class, round);
     }
 
     private static boolean healthy(int port) {
