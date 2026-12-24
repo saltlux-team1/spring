@@ -35,6 +35,6 @@ public class RestAuthenticationEntryPoint implements AuthenticationEntryPoint {
         response.setStatus(errorCode.getStatus().value());
         response.setContentType(MediaType.APPLICATION_JSON_VALUE);
         response.setCharacterEncoding(StandardCharsets.UTF_8.name());
-        objectMapper.writeValue(response.getOutputStream(), ErrorResponse.of(errorCode));
+        objectMapper.writeValue(response.getOutputStream(), ErrorResponse.of(request, errorCode));
     }
 }

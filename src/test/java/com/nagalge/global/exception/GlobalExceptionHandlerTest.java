@@ -44,6 +44,7 @@ class GlobalExceptionHandlerTest {
                 .andExpect(jsonPath("$.businessCode").value("ALREADY_CHANGED"))
                 .andExpect(jsonPath("$.message").value("이미 상태가 바뀌었습니다."))
                 .andExpect(jsonPath("$.traceId").value(Matchers.matchesPattern("[0-9a-f]{32}")))
+                .andExpect(jsonPath("$.retryable").doesNotExist())
                 .andExpect(jsonPath("$.errors").doesNotExist());
     }
 

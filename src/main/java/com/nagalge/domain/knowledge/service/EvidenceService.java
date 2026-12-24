@@ -14,6 +14,7 @@ import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Transactional;
 
 import java.io.UncheckedIOException;
+import java.time.OffsetDateTime;
 import java.util.List;
 import java.util.Map;
 import java.util.function.Function;
@@ -51,9 +52,9 @@ public class EvidenceService {
             throw new BusinessException(ErrorCode.GRAPH_SCOPE_MISMATCH);
         }
 
-        // 2. 건 확인. 종료된 건은 행이 지워지므로 없으면 종료로 본다
+        // 2. 건 확인. 지워졌거나 기한이 지났으면 종료로 본다
         Handover handover = handoverRepository.find(scope.handoverId());
-        if (handover == null) {
+        if (handover == null || !handover.active(OffsetDateTime.now())) {
             throw new BusinessException(ErrorCode.HANDOVER_UNAVAILABLE);
         }
 

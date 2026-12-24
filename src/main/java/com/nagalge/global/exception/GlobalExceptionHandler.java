@@ -2,6 +2,7 @@ package com.nagalge.global.exception;
 
 import com.nagalge.global.response.ErrorResponse;
 import com.nagalge.global.response.FieldErrorDetail;
+import jakarta.servlet.http.HttpServletRequest;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
 import org.springframework.http.ResponseEntity;
@@ -32,6 +33,12 @@ import java.util.List;
 public class GlobalExceptionHandler {
 
     private static final Logger log = LoggerFactory.getLogger(GlobalExceptionHandler.class);
+
+    private final HttpServletRequest request;
+
+    public GlobalExceptionHandler(HttpServletRequest request) {
+        this.request = request;
+    }
 
     /** 우리가 일부러 던진 예외 */
     @ExceptionHandler(BusinessException.class)
@@ -94,7 +101,7 @@ public class GlobalExceptionHandler {
     /** JSON 문법이 틀렸거나 JSON 이 아닌 본문을 보냄 */
     @ExceptionHandler({HttpMessageNotReadableException.class, HttpMediaTypeNotSupportedException.class})
     public ResponseEntity<ErrorResponse> handleUnreadableBody(Exception e) {
-        return respond(ErrorCode.VALIDATION_FAILED);
+        return respond(ErrorResponse.isInternal(request) ? ErrorCode.INVALID_REQUEST : ErrorCode.VALIDATION_FAILED);
     }
 
     /** 없는 주소이거나, 주소는 있지만 GET/POST 같은 메서드가 다름 */
@@ -121,12 +128,25 @@ public class GlobalExceptionHandler {
     }
 
     private ResponseEntity<ErrorResponse> respond(ErrorCode errorCode) {
-        return ResponseEntity.status(errorCode.getStatus()).body(ErrorResponse.of(errorCode));
+        return ResponseEntity.status(errorCode.getStatus()).body(ErrorResponse.of(request, errorCode));
     }
 
     private ResponseEntity<ErrorResponse> respondInvalid(List<FieldErrorDetail> details) {
-        ErrorCode errorCode = ErrorCode.VALIDATION_FAILED;
-        return ResponseEntity.status(errorCode.getStatus()).body(ErrorResponse.of(errorCode, details));
+        ErrorCode errorCode = toInvalidCode(details);
+
+        return ResponseEntity.status(errorCode.getStatus()).body(ErrorResponse.of(request, errorCode, details));
+    }
+
+    /** 서버 간 API 는 회사·건이 빠진 요청과 나머지 잘못된 요청을 구분한다 */
+    private ErrorCode toInvalidCode(List<FieldErrorDetail> details) {
+
+        if (!ErrorResponse.isInternal(request)) return ErrorCode.VALIDATION_FAILED;
+
+        boolean scopeMissing = details.stream()
+                .anyMatch(detail -> detail.reason().equals("required")
+                        && (detail.field().equals("scope") || detail.field().startsWith("scope.")));
+
+        return scopeMissing ? ErrorCode.GRAPH_SCOPE_REQUIRED : ErrorCode.INVALID_REQUEST;
     }
 
     private List<FieldErrorDetail> toDetails(List<FieldError> fieldErrors) {
