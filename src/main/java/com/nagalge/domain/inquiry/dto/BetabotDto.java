@@ -16,6 +16,8 @@ public class BetabotDto {
 
     public record Answer(Message message) {}
 
+    public record Messages(List<Message> items) {}
+
     public record Message(
             String id,
             String question,

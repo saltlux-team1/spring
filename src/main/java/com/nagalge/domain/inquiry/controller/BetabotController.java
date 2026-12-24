@@ -20,6 +20,15 @@ public class BetabotController {
         this.betabotService = betabotService;
     }
 
+    @GetMapping("/{handoverId}/betabot/messages")
+    @Operation(operationId = "listBetabotMessages", summary = "베타봇 대화 보기")
+    public Messages listBetabotMessages(
+            @AuthenticationPrincipal String token,
+            @PathVariable String handoverId
+    ) {
+        return betabotService.list(token, handoverId);
+    }
+
     @PostMapping("/{handoverId}/betabot/messages")
     @Operation(operationId = "askBetabot", summary = "베타봇에 묻기")
     @ResponseStatus(HttpStatus.CREATED)

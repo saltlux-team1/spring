@@ -14,6 +14,7 @@ import com.nagalge.domain.inquiry.entity.BetabotEvidence;
 import com.nagalge.domain.inquiry.entity.BetabotMessage;
 import com.nagalge.domain.inquiry.repository.AiCallRepository;
 import com.nagalge.domain.inquiry.repository.BetabotMessageRepository;
+import com.nagalge.domain.inquiry.repository.BetabotMessageRepository.InquiryRow;
 import com.nagalge.domain.knowledge.repository.EvidenceRepository;
 import com.nagalge.domain.knowledge.repository.EvidenceRepository.ChunkRow;
 import com.nagalge.global.exception.BusinessException;
@@ -21,6 +22,7 @@ import com.nagalge.global.exception.ErrorCode;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
 import org.springframework.stereotype.Service;
+import org.springframework.transaction.annotation.Transactional;
 import org.springframework.transaction.support.TransactionTemplate;
 
 import java.time.OffsetDateTime;
@@ -32,8 +34,8 @@ import java.util.stream.Collectors;
 import java.util.stream.Stream;
 
 /**
- * 베타봇에 묻기 (API-045).
- * AI 답을 기다리는 동안 DB 연결과 회원 행 잠금을 잡고 있지 않도록
+ * 베타봇 대화 보기 (API-044)와 묻기 (API-045).
+ * 묻기는 AI 답을 기다리는 동안 DB 연결과 회원 행 잠금을 잡고 있지 않도록
  * [확인] - [AI 서버 호출] - [저장]으로 나누고, 확인과 저장만 각각 트랜잭션으로 묶는다.
  */
 @Service
@@ -79,6 +81,36 @@ public class BetabotService {
             OffsetDateTime askedAt,
             List<Turn> history
     ) {}
+
+    /* 본인의 대화를 오래된 순으로 돌려준다. AI 장애로 남은 오류는 뺀다 */
+    @Transactional
+    public Messages list(String token, String handoverId) {
+
+        Member member = sessions.current(token);
+        Handover handover = published(member, handoverId);
+
+        Long id = Long.valueOf(handoverId);
+        List<BetabotMessage> messages = betabotMessageRepository
+                .findByHandoverIdAndMemberIdAndResultNotOrderByAskedAtAscIdAsc(
+                        id,
+                        Long.valueOf(member.id()),
+                        BetabotMessage.ERROR
+                );
+
+        Map<Long, ChunkRow> chunks = findChunks(
+                Long.valueOf(handover.company.id()),
+                id,
+                messages.stream().flatMap(this::chunkIds).collect(Collectors.toSet())
+        );
+        Map<Long, Long> inquiryIds = betabotMessageRepository.findInquiries(id).stream()
+                .collect(Collectors.toMap(InquiryRow::getMessageId, InquiryRow::getInquiryId));
+
+        List<Message> items = messages.stream()
+                .map(message -> toMessage(message, chunks, List.of(), inquiryIds.get(message.getId())))
+                .toList();
+
+        return new Messages(items);
+    }
 
     public Answer ask(String token, String handoverId, Ask body) {
 
@@ -224,6 +256,12 @@ public class BetabotService {
                 .map(ref -> Long.valueOf(ref.id()));
     }
 
+    private Stream<Long> chunkIds(BetabotMessage message) {
+        return message.getEvidences().stream()
+                .map(BetabotEvidence::getChunkId)
+                .filter(Objects::nonNull);
+    }
+
     private Map<Long, ChunkRow> findChunks(Long companyId, Long handoverId, Stream<EvidenceRef> refs) {
         return findChunks(companyId, handoverId, chunkIds(refs).collect(Collectors.toSet()));
     }
@@ -240,20 +278,37 @@ public class BetabotService {
 
     /* 다른 값(conflicts)은 저장할 칸이 없어 처음 답할 때만 준다 */
     private Answer view(BetabotMessage message, List<Conflict> conflicts) {
-        Map<Long, ChunkRow> found = findChunks(message.getCompanyId(), message.getHandoverId(),
-                message.getEvidences().stream().map(BetabotEvidence::getChunkId).filter(Objects::nonNull).toList());
+
+        Map<Long, ChunkRow> chunks = findChunks(
+                message.getCompanyId(),
+                message.getHandoverId(),
+                chunkIds(message).toList()
+        );
         Long inquiryId = betabotMessageRepository.findInquiryId(message.getId());
-        return new Answer(new Message(
+
+        return new Answer(toMessage(message, chunks, conflicts, inquiryId));
+    }
+
+    private Message toMessage(
+            BetabotMessage message,
+            Map<Long, ChunkRow> chunks,
+            List<Conflict> conflicts,
+            Long inquiryId
+    ) {
+        List<Evidence> evidences = message.getEvidences().stream()
+                .filter(e -> chunks.containsKey(e.getChunkId()))
+                .map(e -> evidence(e.getEvidenceNo(), chunks.get(e.getChunkId())))
+                .toList();
+
+        return new Message(
                 message.getId().toString(),
                 message.getQuestion(),
                 message.getResult(),
                 message.getAnswer(),
-                message.getEvidences().stream()
-                        .filter(e -> found.containsKey(e.getChunkId()))
-                        .map(e -> evidence(e.getEvidenceNo(), found.get(e.getChunkId())))
-                        .toList(),
+                evidences,
                 conflicts,
                 message.getAskedAt().withOffsetSameInstant(ZoneOffset.ofHours(9)),
-                inquiryId == null ? null : inquiryId.toString()));
+                inquiryId == null ? null : inquiryId.toString()
+        );
     }
 }
