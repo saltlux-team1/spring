@@ -2,6 +2,7 @@ package com.nagalge.domain.document.service;
 
 import com.nagalge.domain.document.repository.DraftJobRepository;
 import com.nagalge.domain.document.repository.DraftJobRepository.ClaimedDraftJob;
+import com.nagalge.domain.document.repository.FollowupJobRepository;
 import com.nagalge.domain.document.service.DraftAiClient.DraftAnswer;
 import com.nagalge.domain.document.service.DraftJobWorker.DraftRun;
 import lombok.RequiredArgsConstructor;
@@ -17,6 +18,7 @@ import java.util.List;
 @RequiredArgsConstructor
 public class DraftResultService {
     private final DraftJobRepository jobs;
+    private final FollowupJobRepository followupJobs;
     private final JdbcClient jdbc;
 
     @Transactional
@@ -36,6 +38,9 @@ public class DraftResultService {
             saveAnswer(job, questionId, answers.get(questionId));
         }
         if (!jobs.markSucceeded(job.id(), job.leaseToken())) throw staleResult();
+
+        // 초안과 함께 저장되거나 함께 취소된다. 빈 필수 항목이 있는지는 보완질문작업을 실행할 때 확인한다.
+        followupJobs.enqueueForEmptyItems(job.companyId(), job.handoverId(), job.roundKey());
     }
 
     private List<Long> currentQuestions(ClaimedDraftJob job) {
