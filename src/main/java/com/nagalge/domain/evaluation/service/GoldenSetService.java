@@ -98,6 +98,15 @@ public class GoldenSetService {
         return new EditResponse(Item.of(q, json));
     }
 
+    /**
+     * API-054 문항 삭제. 이미 없는 문항도 성공으로 본다 (DEC-API-07).
+     * 평가 결과는 golden_question_id 만 비고, 고정해 둔 질문·사실·정답 구간과 판정은 남는다
+     */
+    public void delete(String token, String questionId) {
+        sessions.current(token).require("super_admin");
+        questions.deleteQuestion(Sessions.parseId(questionId));
+    }
+
     private byte[] read(MultipartFile file) {
         if (file == null || file.isEmpty()) {
             throw new BusinessException(VALIDATION_FAILED, List.of(new FieldErrorDetail("file", "required")), null);

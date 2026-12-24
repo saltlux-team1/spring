@@ -21,6 +21,11 @@ public interface GoldenQuestionRepository extends JpaRepository<GoldenQuestion, 
     // API-053: 용도와 상관없이 같은 질문을 가진 다른 문항이 있는지
     boolean existsByQuestionAndIdNot(String question, Long id);
 
+    // API-054: 이미 없으면 아무 일도 하지 않는다. 동시에 지워도 오류가 나지 않게 한 문장으로 지운다
+    @Modifying
+    @Query("delete from GoldenQuestion q where q.id = :id")
+    void deleteQuestion(long id);
+
     // API-055: 평가 문항을 복사하는 동안 골든셋 전체 교체(share row exclusive)를 막는다. 읽기는 막지 않는다
     @Modifying
     @Query(value = "lock table golden_questions in share mode", nativeQuery = true)
