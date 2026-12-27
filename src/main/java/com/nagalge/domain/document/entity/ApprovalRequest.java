@@ -23,6 +23,12 @@ public class ApprovalRequest {
     private Long requestedBy;
     private OffsetDateTime requestedAt;
     private Long decidedBy;
-    private OffsetDateTime decidedAt;   // 반려 시각
+    private OffsetDateTime decidedAt;   // 승인·반려 시각
     private String rejectReason;        // 반려 사유
+
+    public void approve(Long memberId, OffsetDateTime now) {
+        this.status = "approved";
+        this.decidedBy = memberId;
+        this.decidedAt = now;
+    }
 }
