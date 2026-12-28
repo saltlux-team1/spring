@@ -1,0 +1,97 @@
+package com.nagalge.domain.handover.service;
+
+import com.nagalge.domain.handover.repository.CloseJobRepository;
+import com.nagalge.domain.handover.repository.CloseJobRepository.CloseJob;
+
+import lombok.RequiredArgsConstructor;
+import lombok.extern.slf4j.Slf4j;
+import org.neo4j.driver.exceptions.Neo4jException;
+import org.springframework.beans.factory.annotation.Value;
+import org.springframework.stereotype.Component;
+
+import java.time.Duration;
+
+// JOB-09 건 종료와 삭제. 종료가 확정된 건의 LangSmith 기록, 파일, 그래프, DB 데이터를 지운다.
+// 작업 행은 건과 함께 지워지므로 성공 상태를 따로 남기지 않는다
+@Slf4j
+@Component
+@RequiredArgsConstructor
+public class CloseJobWorker {
+    // LangSmith는 총 3회까지만 시도한다. 나머지 삭제는 끝날 때까지 다시 한다
+    static final int MAX_TRACE_ATTEMPTS = 3;
+
+    private final CloseJobRepository jobs;
+    private final TraceDeletionClient traces;
+    private final CasePurge purge;
+
+    // LangSmith 응답 제한(60초)보다 길어야 한다
+    @Value("${nagalge.close.lease:5m}")
+    private Duration lease;
+
+    // 건 하나를 지운다. 지울 건이 없으면 false
+    public boolean runNext() {
+        var job = jobs.claimNext(lease);
+        job.ifPresent(this::run);
+        return job.isPresent();
+    }
+
+    private void run(CloseJob job) {
+        try {
+            if (!job.tracesHandled() && !deleteTraces(job)) return;
+            purge.purge(Long.toString(job.companyId()), Long.toString(job.handoverId()), job.closeReason());
+            log.info("종료한 건을 지웠어요: companyId={}, handoverId={}", job.companyId(), job.handoverId());
+        } catch (RuntimeException e) {
+            // 오류 문구에 자료 내용이 섞일 수 있어 종류만 남긴다
+            retry(job, code(e), e.getClass().getName());
+        }
+    }
+
+    // 다음 단계로 넘어가도 되면 true
+    private boolean deleteTraces(CloseJob job) {
+        String traceId = "close-" + job.id() + "-" + job.attempts();
+        String result = "deleted";
+        try {
+            int count = traces.delete(Long.toString(job.companyId()), Long.toString(job.handoverId()), traceId);
+            log.info("LangSmith 기록 삭제를 접수했어요: handoverId={}, count={}", job.handoverId(), count);
+        } catch (TraceDeletionException e) {
+            if (Thread.currentThread().isInterrupted() || e.retryable() && job.attempts() < MAX_TRACE_ATTEMPTS) {
+                retry(job, e.code(), traceId);
+                return false;
+            }
+            // 운영자가 이 번호들로 남은 기록을 찾아 지운다 (DEC-019)
+            log.error("LangSmith 기록을 지우지 못했어요. 직접 지워 주세요: companyId={}, handoverId={}, traceId={}, code={}",
+                    job.companyId(), job.handoverId(), traceId, e.code());
+            result = "failed";
+        }
+        if (jobs.finishTraces(job, result, lease)) return true;
+        log.info("다른 서버가 종료 작업을 이어받았어요: handoverId={}", job.handoverId());
+        return false;
+    }
+
+    private void retry(CloseJob job, String code, String detail) {
+        // 서버를 끄는 중이면 작업을 돌려놓는다. 중단 표시가 있으면 DB에 연결하지 못해 잠깐 지운다
+        if (Thread.interrupted()) {
+            try {
+                jobs.release(job);
+            } finally {
+                Thread.currentThread().interrupt();
+            }
+            return;
+        }
+        Duration delay = delay(job.attempts());
+        log.warn("종료한 건을 지우지 못해 다시 시도할게요: companyId={}, handoverId={}, code={}, {}번째 시도, {} 뒤, {}",
+                job.companyId(), job.handoverId(), code, job.attempts(), delay, detail);
+        jobs.retryLater(job, delay, code);
+    }
+
+    // 30초, 2분, 그다음부터 10분
+    static Duration delay(int attempts) {
+        return attempts <= 1 ? Duration.ofSeconds(30) : attempts == 2 ? Duration.ofMinutes(2) : Duration.ofMinutes(10);
+    }
+
+    private static String code(Throwable e) {
+        for (Throwable t = e; t != null; t = t.getCause())
+            if (t instanceof Neo4jException) return "GRAPH_STORE_UNAVAILABLE";
+        return "STORAGE_UNAVAILABLE";
+    }
+}
