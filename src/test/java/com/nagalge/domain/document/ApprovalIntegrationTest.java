@@ -3,7 +3,7 @@ package com.nagalge.domain.document;
 import static org.hamcrest.Matchers.endsWith;
 import static org.junit.jupiter.api.Assertions.*;
 import static org.mockito.ArgumentMatchers.*;
-import static org.mockito.Mockito.doThrow;
+import static org.mockito.Mockito.*;
 import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.post;
 import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.*;
 
@@ -12,10 +12,20 @@ import com.nagalge.domain.account.repository.CompanyRepository;
 import com.nagalge.domain.account.service.AccountService;
 import com.nagalge.domain.audit.service.AuditService;
 import com.nagalge.domain.handover.repository.HandoverRepository;
+import com.nagalge.domain.knowledge.dto.GraphApprovalSnapshot;
+import com.nagalge.domain.knowledge.dto.GraphApprovalSnapshot.Citation;
+import com.nagalge.domain.knowledge.dto.GraphApprovalSnapshot.Item;
+import com.nagalge.domain.knowledge.dto.GraphApprovalSnapshot.Kind;
+import com.nagalge.domain.knowledge.dto.GraphApprovalSnapshot.Target;
+import com.nagalge.domain.knowledge.dto.GraphExtractionRequest.Scope;
+import com.nagalge.domain.knowledge.service.GraphApprovalService;
 import com.nagalge.global.exception.BusinessException;
 import com.nagalge.global.exception.ErrorCode;
 import jakarta.servlet.http.Cookie;
 import org.junit.jupiter.api.*;
+import org.junit.jupiter.api.condition.EnabledIfEnvironmentVariable;
+import org.mockito.ArgumentCaptor;
+import org.mockito.InOrder;
 import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.boot.test.context.SpringBootTest;
 import org.springframework.boot.webmvc.test.autoconfigure.AutoConfigureMockMvc;
@@ -37,7 +47,14 @@ import java.util.concurrent.*;
 class ApprovalIntegrationTest {
 
     private static final String CONTENT = """
-            {"sections": [{"name": "업무", "items": [{"questionId": "1", "content": "월말 정산"}]}], "qaPairs": []}
+            {"sections": [{"name": "업무", "items": [
+                {"questionId": "1", "text": "정산 주기", "content": "매월 말일", "sources": [
+                    {"chunkId": "7003", "target": "content", "fileName": "단가표.xlsx", "location": "5행",
+                     "fileDatedAt": "2026-11-02T20:00:00Z"}]},
+                {"questionId": "2", "text": "거래처 단가", "content": "1,300원", "materialValue": "1,200원", "sources": [
+                    {"chunkId": "7002", "target": "material_value", "fileName": "단가표.xlsx", "location": "2행"}]},
+                {"questionId": "3", "text": "참고 사항", "content": ""}
+            ]}], "qaPairs": []}
             """;
 
     @Autowired MockMvc mvc;
@@ -48,6 +65,7 @@ class ApprovalIntegrationTest {
     @Autowired HandoverRepository handovers;
     @Autowired TransactionTemplate transactions;
     @MockitoSpyBean AuditService audit;
+    @MockitoSpyBean GraphApprovalService graph;
 
     private long company, handover, request;
     private Member supervisor, writer, successor;
@@ -65,6 +83,11 @@ class ApprovalIntegrationTest {
 
         handover = handover(false);
         request = request(handover, 1, "requested", writer);
+
+        // Neo4j 없이도 돌도록 그래프 저장은 흉내만 낸다
+        doNothing().when(graph).prepare(any(), any(), any());
+        doNothing().when(graph).publish(any(), any());
+        doReturn(true).when(graph).rollbackPending(any(), any());
     }
 
     @Test
@@ -79,7 +102,7 @@ class ApprovalIntegrationTest {
                 .andExpect(jsonPath("$.handoverId").doesNotExist())
                 .andExpect(jsonPath("$.package").doesNotExist());
 
-        assertEquals(1, count("handover_documents d where version_no = 1 and graph_revision is null"
+        assertEquals(1, count("handover_documents d where version_no = 1 and graph_revision is not null"
                 + " and content = (select content from approval_requests where id = d.approval_request_id)"
                 + " and approval_request_id = " + request));
         assertEquals(1, count("approval_requests where status = 'approved' and decided_at is not null"
@@ -90,6 +113,86 @@ class ApprovalIntegrationTest {
         assertEquals(0, count("audit_logs where action = 'self_approved'"));
         assertEquals(1, count("notifications where kind = 'published'"));
         assertEquals(1, count("notifications where kind = 'published' and member_id = " + successor.id()));
+    }
+
+    @Test
+    void 승인한_내용과_출처를_그래프에_저장하고_공개한다() throws Exception {
+        approve(cookie, handover, request, UUID.randomUUID()).andExpect(status().isOk());
+
+        UUID revision = jdbc.queryForObject(
+                "select graph_revision from handover_documents where handover_id = ?", UUID.class, handover);
+        ArgumentCaptor<GraphApprovalSnapshot> saved = ArgumentCaptor.forClass(GraphApprovalSnapshot.class);
+        InOrder order = inOrder(graph);
+        // 승인본에 적힌 번호와 같은 그래프를 저장한 뒤 공개했는지 확인한다
+        order.verify(graph).prepare(eq(scope()), eq(revision), saved.capture());
+        order.verify(graph).publish(scope(), revision);
+
+        // 비워 둔 3번 문항은 넣지 않고, 자료 근거가 없는 2번 내용은 작성자가 쓴 것으로 남긴다
+        assertEquals(List.of(
+                new Item("1", "정산 주기", "매월 말일", null, List.of(
+                        new Citation(Target.CONTENT, Kind.MATERIAL, "7003", "단가표.xlsx", "5행", "2026-11-03"))),
+                new Item("2", "거래처 단가", "1,300원", "1,200원", List.of(
+                        new Citation(Target.CONTENT, Kind.AUTHOR, "2", null, null, null),
+                        new Citation(Target.MATERIAL_VALUE, Kind.MATERIAL, "7002", "단가표.xlsx", "2행", null)))
+        ), saved.getValue().items());
+    }
+
+    @Test
+    void 그래프_반영_중에_철회가_들어오면_철회가_이긴다() throws Exception {
+        // 그래프를 저장하는 순간에 철회가 저장된 상황을 만든다
+        doAnswer(call -> {
+            jdbc.update("update approval_requests set status = 'withdrawn' where id = ?", request);
+            jdbc.update("update handovers set status = 'drafting' where id = ?", handover);
+
+            return null;
+        }).when(graph).prepare(any(), any(), any());
+
+        expect(approve(cookie, handover, request, UUID.randomUUID()), 409, "ALREADY_CHANGED");
+
+        assertEquals(1, count("handovers where status = 'drafting' and first_approved_at is null"));
+        assertEquals(0, count("handover_documents"));
+        assertEquals(0, count("notifications"));
+        verify(graph, never()).publish(any(), any());
+        verify(graph).rollbackPending(eq(scope()), any());
+    }
+
+    @Test
+    void 그래프에_저장하지_못하면_승인하지_않는다() throws Exception {
+        doThrow(new IllegalStateException("neo4j")).when(graph).prepare(any(), any(), any());
+
+        expect(approve(cookie, handover, request, UUID.randomUUID()), 503, "GRAPH_UPDATE_FAILED");
+
+        assertNotApproved();
+    }
+
+    @Test
+    void 그래프를_공개하지_못하면_승인하지_않고_다시_시도할_수_있다() throws Exception {
+        UUID key = UUID.randomUUID();
+        // 첫 공개는 실패하고 두 번째는 성공한다
+        doThrow(new IllegalStateException("neo4j")).doNothing().when(graph).publish(any(), any());
+
+        expect(approve(cookie, handover, request, key), 503, "GRAPH_UPDATE_FAILED");
+        assertNotApproved();
+        verify(graph).rollbackPending(eq(scope()), any());
+
+        approve(cookie, handover, request, key).andExpect(status().isOk());
+        assertApprovedOnce();
+    }
+
+    @Test
+    @EnabledIfEnvironmentVariable(named = "NEO4J_TEST_URI", matches = ".+")
+    void 승인하면_베타봇이_읽을_그래프가_공개된다() throws Exception {
+        // 여기서만 실제 Neo4j에 저장한다
+        doCallRealMethod().when(graph).prepare(any(), any(), any());
+        doCallRealMethod().when(graph).publish(any(), any());
+        doCallRealMethod().when(graph).rollbackPending(any(), any());
+
+        approve(cookie, handover, request, UUID.randomUUID()).andExpect(status().isOk());
+
+        UUID revision = jdbc.queryForObject(
+                "select graph_revision from handover_documents where handover_id = ?", UUID.class, handover);
+        List<Item> published = graph.findPublished(scope(), revision);
+        assertEquals(List.of("매월 말일", "1,300원"), published.stream().map(Item::value).toList());
     }
 
     @Test
@@ -114,6 +217,7 @@ class ApprovalIntegrationTest {
                         .value(json.readTree(first).at("/firstApprovedAt").asString()));
 
         assertApprovedOnce();
+        verify(graph, times(1)).prepare(any(), any(), any());
     }
 
     @Test
@@ -230,10 +334,7 @@ class ApprovalIntegrationTest {
 
         expect(approve(cookie, handover, request, UUID.randomUUID()), 503, "AUDIT_WRITE_FAILED");
 
-        assertEquals(1, count("handovers where status = 'approval_pending' and first_approved_at is null"));
-        assertEquals(1, count("approval_requests where status = 'requested' and decided_at is null"));
-        assertEquals(0, count("handover_documents"));
-        assertEquals(0, count("notifications"));
+        assertNotApproved();
     }
 
     // ---- 요청과 확인 ----
@@ -265,6 +366,18 @@ class ApprovalIntegrationTest {
         assertEquals(1, count("handover_documents"));
         assertEquals(1, count("audit_logs where action = 'approved'"));
         assertEquals(1, count("notifications where kind = 'published'"));
+    }
+
+    private void assertNotApproved() {
+        assertEquals(1, count("handovers where status = 'approval_pending' and first_approved_at is null"));
+        assertEquals(1, count("approval_requests where status = 'requested' and decided_at is null"));
+        assertEquals(0, count("handover_documents"));
+        assertEquals(0, count("notifications"));
+    }
+
+    private Scope scope() {
+
+        return new Scope(String.valueOf(company), String.valueOf(handover));
     }
 
     private void awaitBlockedBy(Integer backend) {
