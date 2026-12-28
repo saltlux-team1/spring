@@ -11,6 +11,7 @@ public record RunScope(
 ) {
     public static final String FIND_EVIDENCE = "find_evidence";
     public static final String FIND_APPROVED_EVIDENCE = "find_approved_evidence";
+    public static final String DELETE_TRACES = "delete_traces";
 
     public boolean allows(String action, String companyId, String handoverId, String runId) {
 

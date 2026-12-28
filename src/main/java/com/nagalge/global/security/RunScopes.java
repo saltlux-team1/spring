@@ -52,6 +52,11 @@ public class RunScopes {
                 Instant.now());
     }
 
+    /* IAPI-011: 닫힌 건의 AI 호출 기록만 지울 수 있는 토큰 */
+    public String forTraceDeletion(String companyId, String handoverId, String runId) {
+        return issue(new RunScope(RunScope.DELETE_TRACES, companyId, handoverId, "0", runId), Instant.now());
+    }
+
     /* IAPI-002의 자료 ID를 서명한다. 근거 조회용 키는 Spring에서만 사용한다. */
     public String forGraphExtraction(String companyId, String handoverId, String materialId) {
         if (extractionSecret == null || MessageDigest.isEqual(secret, extractionSecret)) {
