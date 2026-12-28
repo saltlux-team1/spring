@@ -14,7 +14,6 @@ import com.nagalge.domain.handover.repository.*;
 import com.nagalge.domain.notification.service.NotificationService;
 import com.nagalge.global.exception.BusinessException;
 
-import org.springframework.scheduling.annotation.Scheduled;
 import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Transactional;
 
@@ -370,9 +369,13 @@ public class HandoverService implements CaseAccess {
         closeJobs.enqueue(companyKey, caseKey, reason);
     }
 
-    @Scheduled(fixedDelay = 30000)
-    public void expire() {
-        for (Handover h : cases.findByDueLessThanEqualAndStatusNotOrderById(sessions.now(), "closed"))
-            close(h, null, h.declared == null ? "deadline" : "declared", null);
+    // 종료일이 된 건 하나를 종료한다 (JOB-13). 목록을 읽은 뒤 바뀌었을 수 있어 잠그고 다시 확인한다.
+    // 이미 종료했거나 아직 기한이 아니면 false
+    public boolean closeDue(long id) {
+        cases.lockHandover(id);
+        Handover h = cases.findById(id).orElse(null);
+        if (h == null || h.closed() || h.due == null || h.due.isAfter(sessions.now())) return false;
+        close(h, null, h.declared == null ? "deadline" : "declared", null);
+        return true;
     }
 }

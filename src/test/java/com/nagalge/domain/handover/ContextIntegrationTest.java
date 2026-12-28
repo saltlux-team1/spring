@@ -15,6 +15,7 @@ import com.nagalge.domain.account.service.Sessions;
 import com.nagalge.domain.audit.service.AuditService;
 import com.nagalge.domain.handover.repository.HandoverRepository;
 import com.nagalge.domain.handover.service.CasePurge;
+import com.nagalge.domain.handover.service.DueCloseScheduler;
 import com.nagalge.domain.handover.service.HandoverService;
 import com.nagalge.domain.knowledge.service.GraphCaseCleanup;
 import com.nagalge.domain.notification.repository.NotificationRepository;
@@ -55,6 +56,7 @@ class ContextIntegrationTest {
     @Autowired NotificationRepository outbox;
     @Autowired HandoverRepository repository;
     @Autowired HandoverService cases;
+    @Autowired DueCloseScheduler dueClose;
     @Autowired CasePurge purge;
     @Autowired AuditService audit;
     @Autowired Driver neo4j;
@@ -285,7 +287,7 @@ class ContextIntegrationTest {
         handover.due = sessions.now().minusSeconds(1);
         repository.save(handover);
 
-        cases.expire();
+        dueClose.run();
         purge(target.handover());
 
         assertNull(repository.find(target.handover()));
@@ -448,7 +450,7 @@ class ContextIntegrationTest {
         assertEquals(at, outbox.findById(Long.valueOf(notice)).orElseThrow().readAt);
         h.due = sessions.now().minusSeconds(1);
         repository.save(h);
-        cases.expire();
+        dueClose.run();
         purge(id);
         assertNull(repository.find(id));
         mvc.perform(get(base + "/notifications").cookie(cookie))
