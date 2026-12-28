@@ -29,4 +29,22 @@ public class WorkItem {
 
     private Long updatedBy;       // 알파봇이 쓴 그대로면 null
     private OffsetDateTime updatedAt;
+
+    /** 사람이 쓴 글로 바꾼다. 빈 글이면 출처 종류와 자료 쪽 값도 비운다. */
+    public void edit(String newContent, Long memberId, OffsetDateTime now) {
+        if (newContent.isBlank()) {
+            content = "";
+            sourceType = null;
+            materialValue = null;
+        } else {
+            // 자료로 채운 글을 처음 고치면, 고치기 전 글을 자료 쪽 값으로 남긴다
+            if ("material".equals(sourceType)) materialValue = content;
+            // 자료 쪽 값과 같은 글로 되돌리면 '자료와 다름'이 아니다
+            if (newContent.equals(materialValue)) materialValue = null;
+            content = newContent;
+            sourceType = "member";
+        }
+        updatedBy = memberId;
+        updatedAt = now;
+    }
 }
