@@ -158,13 +158,14 @@ class CloseRepositoryIntegrationTest {
         long id = handover("approved");
         jdbc.update("update handovers set close_due_at = ? where id = ?", now.minusSeconds(1), id);
         var h = handovers.find(Long.toString(id));
-        assertTrue(handovers.findByDueLessThanEqualAndStatusNotOrderById(now, "closed").contains(h));
+        assertTrue(handovers.findDueIds(now).contains(id));
 
         h.due = now.plusDays(1);
         assertTrue(h.active(now));
         h.close();
         assertFalse(h.active(now));
         h.due = now.minusSeconds(1);
-        assertFalse(handovers.findByDueLessThanEqualAndStatusNotOrderById(now, "closed").contains(h));
+        handovers.flush();
+        assertFalse(handovers.findDueIds(now).contains(id));
     }
 }
