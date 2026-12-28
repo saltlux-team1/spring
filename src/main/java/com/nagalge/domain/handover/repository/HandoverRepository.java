@@ -17,6 +17,7 @@ public interface HandoverRepository extends JpaRepository<Handover, Long> {
 
     List<Handover> findByCompanyIdOrderById(Long companyId);
     List<Handover> findByDueLessThanEqual(OffsetDateTime now);
+    List<Handover> findByDueLessThanEqualAndStatusNotOrderById(OffsetDateTime now, String status);
 
     interface FailedJob {
         String getJobId();
