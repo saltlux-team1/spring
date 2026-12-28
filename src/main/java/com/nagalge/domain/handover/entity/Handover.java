@@ -103,7 +103,18 @@ public class Handover {
     }
 
     public boolean active(OffsetDateTime now) {
-        return due == null || now.isBefore(due);
+        return !closed() && (due == null || now.isBefore(due));
+    }
+
+    // 종료가 확정돼 삭제를 기다리는 건 (JOB-09)
+    public boolean closed() {
+        return status.equals("closed");
+    }
+
+    // 행은 삭제 작업이 끝날 때까지 남는다. 같은 생성 요청 키를 다시 쓸 수 있게 키를 비켜 준다
+    public void close() {
+        status = "closed";
+        requestKey = UUID.randomUUID();
     }
 
     // 끝나지 않은 접근 권한

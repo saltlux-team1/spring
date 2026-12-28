@@ -6,7 +6,7 @@ import java.time.OffsetDateTime;
 
 import jakarta.persistence.*;
 
-// 건을 지운 뒤에도 남기는 지표용 숫자 (TBL-028). 횟수 칸은 기본값 0을 쓴다
+// 건을 지운 뒤에도 남기는 지표용 숫자 (TBL-028). 행은 HandoverMetricRepository.capture로 넣는다
 @Entity
 @Table(name = "handover_metrics")
 public class HandoverMetric {
@@ -20,12 +20,7 @@ public class HandoverMetric {
 
     protected HandoverMetric() {}
 
-    public HandoverMetric(String companyId, String handoverId, OffsetDateTime openedAt,
-                          OffsetDateTime firstApprovedAt, OffsetDateTime closedAt) {
-        this.companyId = companyId;
-        this.handoverId = handoverId;
-        this.openedAt = openedAt;
-        this.firstApprovedAt = firstApprovedAt;
-        this.closedAt = closedAt;
+    public OffsetDateTime closedAt() {
+        return closedAt;
     }
 }
