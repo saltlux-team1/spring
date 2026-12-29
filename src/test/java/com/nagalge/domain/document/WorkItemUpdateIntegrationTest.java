@@ -2,6 +2,7 @@ package com.nagalge.domain.document;
 
 import static org.junit.jupiter.api.Assertions.*;
 import static org.mockito.ArgumentMatchers.*;
+import static org.mockito.Mockito.doCallRealMethod;
 import static org.mockito.Mockito.doThrow;
 import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.*;
 import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.*;
@@ -11,10 +12,21 @@ import com.nagalge.domain.account.repository.CompanyRepository;
 import com.nagalge.domain.account.service.AccountService;
 import com.nagalge.domain.audit.service.AuditService;
 import com.nagalge.domain.handover.repository.HandoverRepository;
+import com.nagalge.domain.knowledge.dto.GraphExtractionRequest;
+import com.nagalge.domain.knowledge.dto.GraphExtractionRequest.Scope;
+import com.nagalge.domain.knowledge.dto.GraphExtractionResponse;
+import com.nagalge.domain.knowledge.service.GraphDraftUpdateService;
+import com.nagalge.domain.knowledge.service.GraphDraftUpdateService.AuthorSource;
+import com.nagalge.domain.knowledge.service.GraphPersistenceService;
+import com.nagalge.domain.knowledge.service.WorkEditGraphJobScheduler;
+import com.nagalge.domain.knowledge.service.WorkEditGraphJobWorker;
 import com.nagalge.global.exception.BusinessException;
 import com.nagalge.global.exception.ErrorCode;
 import jakarta.servlet.http.Cookie;
 import org.junit.jupiter.api.*;
+import org.junit.jupiter.api.condition.EnabledIfEnvironmentVariable;
+import org.neo4j.driver.Driver;
+import org.neo4j.driver.exceptions.ServiceUnavailableException;
 import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.boot.test.context.SpringBootTest;
 import org.springframework.boot.webmvc.test.autoconfigure.AutoConfigureMockMvc;
@@ -31,7 +43,7 @@ import java.util.*;
 import java.util.concurrent.*;
 
 /* API-030 작업본 항목 고치기. 실제 요청과 테스트 DB로 확인한다. 초안(JOB-06)은 SQL로 넣는다 */
-@SpringBootTest
+@SpringBootTest(properties = "nagalge.graph.work-edit-poll-interval=1d")
 @AutoConfigureMockMvc
 class WorkItemUpdateIntegrationTest {
 
@@ -42,11 +54,17 @@ class WorkItemUpdateIntegrationTest {
     @Autowired CompanyRepository companies;
     @Autowired HandoverRepository handovers;
     @Autowired TransactionTemplate transactions;
+    @Autowired Driver neo4j;
+    @Autowired GraphPersistenceService graphPersistenceService;
+    @Autowired WorkEditGraphJobWorker workEditGraphJobWorker;
+    @Autowired(required = false) WorkEditGraphJobScheduler workEditGraphJobScheduler;
     @MockitoSpyBean AuditService audit;
+    @MockitoSpyBean GraphDraftUpdateService graphDraftUpdateService;
 
     private long company, handover, item;
     private Member supervisor, writer;
     private Cookie cookie;
+    private Scope graphScope;
 
     /* 작성 중인 건에 AI가 자료로 채운 항목 하나(버전 4)와 답 대기 질문 하나가 있는 상태 */
     @BeforeEach
@@ -66,6 +84,12 @@ class WorkItemUpdateIntegrationTest {
     @AfterEach
     void cleanUp() {
         jdbc.update("delete from handovers where company_id = ?", company);
+        if (graphScope != null) {
+            neo4j.executableQuery("""
+                    MATCH (node {companyId: $companyId, handoverId: $handoverId}) DETACH DELETE node
+                    """).withParameters(Map.of("companyId", graphScope.companyId(), "handoverId", graphScope.handoverId()))
+                    .execute();
+        }
     }
 
     // ---- 저장 ----
@@ -114,7 +138,8 @@ class WorkItemUpdateIntegrationTest {
         assertEquals(1, count("chunks"));
         assertEquals(1, count("followup_questions where status = 'waiting' and answered_by is null"));
         assertEquals(1, count("audit_logs where action = 'edited'"));
-        assertEquals(0, count("jobs"));     // 보완질문 AI(JOB-07)를 바로 돌리지 않는다
+        assertEquals(1, count("jobs where kind = 'graph_update'"));
+        assertEquals(0, count("jobs where kind = 'followup'"));
     }
 
     @Test
@@ -128,6 +153,7 @@ class WorkItemUpdateIntegrationTest {
 
         assertEquals(1, count("work_items where lock_version = 5"));
         assertEquals(1, count("audit_logs where action = 'edited'"));
+        assertEquals(1, count("jobs where kind = 'graph_update'"));
     }
 
     @Test
@@ -258,6 +284,116 @@ class WorkItemUpdateIntegrationTest {
         assertUnchanged();
     }
 
+    @Test
+    @DisplayName("API-030 수정값과 작성자를 임시 그래프에 반영하고 기존 자료값과 출처를 보존한다")
+    @EnabledIfEnvironmentVariable(named = "NEO4J_TEST_URI", matches = ".+")
+    void updatesDraftGraphFromSavedWorkItem() throws Exception {
+        GraphFixture fixture = seedMaterialGraph();
+        update("매월 25일 정산", 4).andExpect(status().isOk());
+        assertEquals("waiting", graphJobStatus(5));
+        assertTrue(graphDraftUpdateService.findWorkEdit(graphScope, fixture.questionId()).isEmpty());
+
+        makeGraphJobDue(5);
+        assertNotNull(workEditGraphJobScheduler);
+        workEditGraphJobScheduler.tick();
+        awaitGraphJob(5);
+        var answer = graphDraftUpdateService.findWorkEdit(graphScope, fixture.questionId()).orElseThrow();
+        assertEquals(5, answer.savedVersion());
+        assertEquals("매월 25일 정산", answer.value());
+        assertEquals(new AuthorSource(Long.toString(item), writer.id()), answer.source());
+        var comparison = answer.materialComparison().orElseThrow();
+        assertEquals("월말 정산", comparison.value());
+        assertEquals(fixture.chunkId(), comparison.sources().getFirst().chunkId());
+        assertEquals("정산.txt", comparison.sources().getFirst().fileName());
+        assertEquals("첫 줄", comparison.sources().getFirst().location());
+
+        expect(update("다른 창의 글", 4), 409, "STALE_VERSION");
+        update("매월 25일 정산", 4).andExpect(jsonPath("$.notice").value("already_done"));
+        assertEquals(1, count("jobs where kind = 'graph_update'"));
+
+        update("늦게 반영될 글", 5).andExpect(status().isOk());
+        update("", 6).andExpect(status().isOk());
+        makeGraphJobDue(7);
+        assertTrue(workEditGraphJobWorker.runNext());
+        assertEquals("succeeded", graphJobStatus(7));
+        makeGraphJobDue(6);
+        assertTrue(workEditGraphJobWorker.runNext());
+        assertEquals("succeeded", graphJobStatus(6));
+        assertTrue(graphDraftUpdateService.findWorkEdit(graphScope, fixture.questionId()).isEmpty());
+        assertEquals(0, count("work_item_sources"));
+        assertEquals(fixture.chunkId(),
+                graphPersistenceService.findDraft(graphScope).getFirst().sources().getFirst().chunkId());
+    }
+
+    @Test
+    @DisplayName("Neo4j 일시 장애에도 PostgreSQL 작업본이 유지되고 재시도 때 반영된다")
+    @EnabledIfEnvironmentVariable(named = "NEO4J_TEST_URI", matches = ".+")
+    void retriesGraphUpdateWithoutRollingBackWorkItem() throws Exception {
+        GraphFixture fixture = seedMaterialGraph();
+        update("매월 25일 정산", 4).andExpect(status().isOk());
+        makeGraphJobDue(5);
+        doThrow(new ServiceUnavailableException("temporary graph outage"))
+                .when(graphDraftUpdateService).applyWorkEdit(eq(graphScope), any());
+
+        assertTrue(workEditGraphJobWorker.runNext());
+        assertEquals("waiting", graphJobStatus(5));
+        assertEquals(1, count("jobs where kind = 'graph_update' and attempts = 1"
+                + " and error_code = 'GRAPH_STORE_UNAVAILABLE' and run_at > now()"));
+        assertEquals(1, count("work_items where lock_version = 5 and content = '매월 25일 정산'"));
+        assertTrue(graphDraftUpdateService.findWorkEdit(graphScope, fixture.questionId()).isEmpty());
+
+        doCallRealMethod().when(graphDraftUpdateService).applyWorkEdit(eq(graphScope), any());
+        makeGraphJobDue(5);
+        assertTrue(workEditGraphJobWorker.runNext());
+        assertEquals("succeeded", graphJobStatus(5));
+        assertEquals("매월 25일 정산",
+                graphDraftUpdateService.findWorkEdit(graphScope, fixture.questionId()).orElseThrow().value());
+    }
+
+    private GraphFixture seedMaterialGraph() {
+        graphScope = new Scope(Long.toString(company), Long.toString(handover));
+        String questionId = jdbc.queryForObject(
+                "select question_id::text from work_items where id = ?", String.class, item);
+        String chunkId = jdbc.queryForObject(
+                "select chunk_id::text from work_item_sources where work_item_id = ?", String.class, item);
+        String materialId = jdbc.queryForObject(
+                "select material_id::text from chunks where id = ?", String.class, Long.parseLong(chunkId));
+        var input = new GraphExtractionRequest(graphScope, materialId,
+                List.of(new GraphExtractionRequest.Chunk(chunkId, "월말 정산", "첫 줄")),
+                List.of(new GraphExtractionRequest.Question(questionId, "업무", "담당 업무", true)));
+        var response = new GraphExtractionResponse(List.of(new GraphExtractionResponse.Fact(
+                questionId, "담당 업무", "월말 정산", null, Map.of(), List.of(chunkId))), List.of());
+        assertEquals(1, graphPersistenceService.saveDraft(input, response,
+                new GraphPersistenceService.MaterialSource("정산.txt", null)).savedFactCount());
+        return new GraphFixture(questionId, chunkId);
+    }
+
+    private void makeGraphJobDue(int version) {
+        assertEquals(1, jdbc.update("""
+                update jobs set run_at = '-infinity'
+                where target_id = ? and kind = 'graph_update' and (payload ->> 'savedVersion')::int = ?
+                """, item, version));
+    }
+
+    private String graphJobStatus(int version) {
+        return jdbc.queryForObject("""
+                select status from jobs
+                where target_id = ? and kind = 'graph_update' and (payload ->> 'savedVersion')::int = ?
+                """, String.class, item, version);
+    }
+
+    private void awaitGraphJob(int version) throws InterruptedException {
+        long deadline = System.nanoTime() + TimeUnit.SECONDS.toNanos(15);
+        String status = graphJobStatus(version);
+        while (List.of("waiting", "running").contains(status) && System.nanoTime() < deadline) {
+            Thread.sleep(100);
+            status = graphJobStatus(version);
+        }
+        assertEquals("succeeded", status);
+    }
+
+    private record GraphFixture(String questionId, String chunkId) {}
+
     // ---- 요청과 확인 ----
 
     private ResultActions update(String content, int lockVersion) throws Exception {
@@ -292,6 +428,7 @@ class WorkItemUpdateIntegrationTest {
         assertEquals(1, count("work_item_sources"));
         assertEquals(1, count("followup_questions where status = 'waiting'"));
         assertEquals(0, count("audit_logs where action = 'edited'"));
+        assertEquals(0, count("jobs where kind = 'graph_update'"));
     }
 
     private void awaitBlockedBy(Integer backend) {
