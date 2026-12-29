@@ -62,23 +62,6 @@ public class InvitationService {
     /** API-002 내 계정과 첫 화면 */
     public Me getMe(Member member) {
         var roles = caseAccessProvider.getObject().roles(member);
-        String type =
-                member.has(SUPER_ADMIN)
-                        ? "admin_home"
-                        : member.has(COMPANY_ADMIN)
-                                ? "company_home"
-                                : member.has(SUPERVISOR) || roles.size() > 1
-                                        ? "handover_list"
-                                        : "no_access";
-        String id = null;
-        if (roles.size() == 1 && !member.has(COMPANY_ADMIN) && !member.has(SUPERVISOR)) {
-            CaseRole caseRole = roles.getFirst();
-            id = caseRole.handoverId();
-            type =
-                    caseRole.role().equals(SUCCESSOR)
-                            ? (caseRole.status().equals(HANDOVER_APPROVED) ? "document" : "waiting")
-                            : "writing";
-        }
         return new Me(
                 member.id(),
                 member.email,
@@ -86,7 +69,24 @@ public class InvitationService {
                 member.ended() ? null : Company.from(member.company),
                 member.menus(),
                 roles,
-                new Landing(type, id));
+                toLanding(member, roles));
+    }
+
+    // 맡은 건이 하나뿐이면 목록을 거치지 않고 그 건으로 보낸다
+    private Landing toLanding(Member member, List<CaseRole> roles) {
+        if (roles.size() == 1 && !member.has(COMPANY_ADMIN) && !member.has(SUPERVISOR)) {
+            CaseRole caseRole = roles.getFirst();
+            return new Landing(toCaseScreen(caseRole), caseRole.handoverId());
+        }
+        if (member.has(SUPER_ADMIN)) return new Landing("admin_home", null);
+        if (member.has(COMPANY_ADMIN)) return new Landing("company_home", null);
+        if (member.has(SUPERVISOR) || roles.size() > 1) return new Landing("handover_list", null);
+        return new Landing("no_access", null);
+    }
+
+    private String toCaseScreen(CaseRole caseRole) {
+        if (!caseRole.role().equals(SUCCESSOR)) return "writing";
+        return caseRole.status().equals(HANDOVER_APPROVED) ? "document" : "waiting";
     }
 
     public void checkEmail(String email, Member.Company company) {

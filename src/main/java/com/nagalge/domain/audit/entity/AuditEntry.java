@@ -19,7 +19,8 @@ public class AuditEntry {
     @ManyToOne @JoinColumn(name = "actor_member_id") private Member actor;
     @Convert(converter = IdConverter.class) private String handoverId;
     @Convert(converter = IdConverter.class) private String targetId;
-    private String action, targetType;
+    private String action;
+    private String targetType;
 
     protected AuditEntry() {}
 

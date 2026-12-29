@@ -73,7 +73,8 @@ public class HandoverService implements CaseAccess {
     }
 
     private FormVersion checkCreate(Member owner, Create body) {
-        String writer = body.writer().email(), successor = body.successor().email();
+        String writer = body.writer().email();
+        String successor = body.successor().email();
         if (writer.equalsIgnoreCase(successor)) throw new BusinessException(SAME_PERSON);
         if (owner.email.equalsIgnoreCase(writer) || owner.email.equalsIgnoreCase(successor)) {
             throw new BusinessException(SELF_ASSIGNED);
@@ -212,7 +213,8 @@ public class HandoverService implements CaseAccess {
     public Detail get(String memberId, String id) {
         Member member = sessions.current(memberId);
         Handover handover = findVisible(id, member);
-        boolean owner = member.equals(handover.owner()), successor = handover.role(member).equals(SUCCESSOR);
+        boolean owner = member.equals(handover.owner());
+        boolean successor = handover.role(member).equals(SUCCESSOR);
         List<Participant> participants =
                 owner
                         ? invitationService.list(member, id).stream()
