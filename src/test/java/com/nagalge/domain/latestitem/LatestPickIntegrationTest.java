@@ -1,4 +1,4 @@
-package com.nagalge.domain.latest;
+package com.nagalge.domain.latestitem;
 
 import com.nagalge.domain.account.entity.Member;
 import com.nagalge.domain.account.repository.CompanyRepository;
