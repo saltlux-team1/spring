@@ -13,9 +13,16 @@
 | 기타 | Lombok |
 
 
+## DB 마이그레이션
+
+Spring이 시작할 때 Flyway가 `src/main/resources/db/migration/`의 SQL을 버전 순서대로 적용한다. 빈 PostgreSQL은 `V1__init.sql`로 초기화된다. 이후 스키마 변경은 새 버전 파일로 추가한다.
+
+Flyway 이력이 없는 기존 DB를 유지하려면 먼저 백업하고 스키마가 V1과 일치하는지 확인한 뒤 해당 DB에만 Flyway `baseline` 버전 1을 적용한다.
+
+
 ## 테스트
 
-`docker compose --profile test up -d test-db`로 별도 PostgreSQL을 시작한다. 테스트 DB도 같은 `sql/schema.sql`로 초기화한다. 테스트는 `TEST_DB_PORT`의 `DB_NAME` 뒤에 `_test`가 붙은 데이터베이스를 사용한다. 테스트 컨테이너를 중지하면 테스트 데이터가 사라진다.
+`docker compose --profile test up -d --wait test-db`로 별도 PostgreSQL을 시작한다. `./gradlew test`가 Spring을 시작하면 Flyway가 테스트 DB를 초기화한다. 테스트는 `TEST_DB_PORT`의 `DB_NAME` 뒤에 `_test`가 붙은 데이터베이스를 사용한다. 테스트 컨테이너를 중지하면 테스트 데이터가 사라진다.
 
 
 ## 자료 처리 켜기
