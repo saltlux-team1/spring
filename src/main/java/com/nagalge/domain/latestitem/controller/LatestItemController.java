@@ -2,7 +2,10 @@ package com.nagalge.domain.latestitem.controller;
 
 import com.nagalge.domain.latestitem.dto.LatestItemDto;
 import com.nagalge.domain.latestitem.service.LatestItemService;
+import com.nagalge.domain.material.controller.IdempotencyKeys;
 import io.swagger.v3.oas.annotations.Operation;
+import io.swagger.v3.oas.annotations.Parameter;
+import io.swagger.v3.oas.annotations.media.Schema;
 import io.swagger.v3.oas.annotations.tags.Tag;
 import jakarta.validation.Valid;
 import lombok.RequiredArgsConstructor;
@@ -16,8 +19,6 @@ import org.springframework.web.bind.annotation.RequestHeader;
 import org.springframework.web.bind.annotation.RequestMapping;
 import org.springframework.web.bind.annotation.ResponseStatus;
 import org.springframework.web.bind.annotation.RestController;
-
-import java.util.UUID;
 
 /** 최신본 확정 (API-027, 028) */
 @RequiredArgsConstructor
@@ -43,8 +44,9 @@ public class LatestItemController {
     public LatestItemDto.Confirmed confirm(
             @AuthenticationPrincipal String token,
             @PathVariable String handoverId,
-            @RequestHeader("Idempotency-Key") UUID key,
+            @Parameter(schema = @Schema(type = "string", format = "uuid"))
+            @RequestHeader(IdempotencyKeys.HEADER) String key,
             @Valid @RequestBody LatestItemDto.Confirm request) {
-        return latestItemService.confirm(token, handoverId, key, request);
+        return latestItemService.confirm(token, handoverId, IdempotencyKeys.parse(key), request);
     }
 }
