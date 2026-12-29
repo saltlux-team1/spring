@@ -24,8 +24,7 @@ public class EvalRun {
     public static final String FAILED = "failed";
     public static final String RECORD_FAILED = "record_failed";   // 채점은 끝났고 LangSmith 기록만 실패
 
-    // search_mode. compare는 문항마다 graph와 vector를 모두 평가한다
-    public static final String GRAPH = "graph";
+    // search_mode는 graph와 compare. compare는 문항마다 graph와 vector를 모두 평가한다
     public static final String COMPARE = "compare";
 
     @Id @GeneratedValue(strategy = GenerationType.IDENTITY)

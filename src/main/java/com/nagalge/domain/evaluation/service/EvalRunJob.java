@@ -6,8 +6,7 @@ import com.nagalge.domain.evaluation.entity.EvalRun;
 import com.nagalge.domain.evaluation.service.EvalAiClients.*;
 import com.nagalge.domain.evaluation.service.EvalRunStore.Claim;
 import com.nagalge.domain.evaluation.service.EvalRunStore.LeaseLost;
-import org.slf4j.Logger;
-import org.slf4j.LoggerFactory;
+import lombok.extern.slf4j.Slf4j;
 import org.springframework.beans.factory.annotation.Value;
 import org.springframework.scheduling.annotation.Scheduled;
 import org.springframework.stereotype.Component;
@@ -25,10 +24,9 @@ import java.util.*;
  * - 기록에만 실패하면 record_failed. 같은 외부 기록 UUID 로 API-056(JOB-11)이 다시 기록한다.
  * - 작업자가 멈추면 실행권이 만료된 뒤 다음 작업자가 남은 대기 문항부터 이어 간다.
  */
+@Slf4j
 @Component
 public class EvalRunJob {
-    private static final Logger log = LoggerFactory.getLogger(EvalRunJob.class);
-
     // 답을 받지 못한 문항의 근거 칸 (빈 JSON 배열)
     private static final String NO_EVIDENCE = "[]";
 

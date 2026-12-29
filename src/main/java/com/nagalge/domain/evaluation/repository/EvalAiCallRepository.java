@@ -29,8 +29,8 @@ public class EvalAiCallRepository {
     private void save(long companyId, long handoverId, UUID responseId, AiCall call) {
         jdbcClient.sql("""
                         insert into ai_calls (company_id, handover_id, purpose, trace_id, response_id, call_ref,
-                            sent_at, model, prompt_version, reasoning_setting, input_tokens, output_tokens, cache_read_tokens,
-                            cache_write_tokens, first_token_ms, total_ms, result, stop_reason, cost_usd)
+                            sent_at, model, prompt_version, reasoning_setting, input_tokens, output_tokens,
+                            cache_read_tokens, cache_write_tokens, first_token_ms, total_ms, result, stop_reason, cost_usd)
                         values (:companyId, :handoverId, :purpose, :traceId, :responseId, :callRef, :sentAt,
                             :model, :promptVersion, :reasoningSetting, :inputTokens, :outputTokens, :cacheReadTokens,
                             :cacheWriteTokens, :firstTokenMs, :totalMs, :result, :stopReason, :costUsd)

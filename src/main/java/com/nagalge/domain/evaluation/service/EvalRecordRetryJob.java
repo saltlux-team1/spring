@@ -5,8 +5,7 @@ import com.nagalge.domain.evaluation.entity.EvalRun;
 import com.nagalge.domain.evaluation.service.EvalAiClients.Recording;
 import com.nagalge.domain.evaluation.service.EvalRunStore.Claim;
 import com.nagalge.domain.evaluation.service.EvalRunStore.LeaseLost;
-import org.slf4j.Logger;
-import org.slf4j.LoggerFactory;
+import lombok.extern.slf4j.Slf4j;
 import org.springframework.beans.factory.annotation.Value;
 import org.springframework.scheduling.annotation.Scheduled;
 import org.springframework.stereotype.Component;
@@ -24,10 +23,9 @@ import java.util.UUID;
  * - 작업자가 멈추면 접수(record_retry_pending)는 남아 있으므로 실행권이 만료된 뒤 다음 작업자가 기록만 다시 한다.
  *   첫 기록 응답이 유실됐어도 AI 서버가 같은 UUID 기록을 찾아 주소만 돌려준다 (IAPI-010 멱등성).
  */
+@Slf4j
 @Component
 public class EvalRecordRetryJob {
-    private static final Logger log = LoggerFactory.getLogger(EvalRecordRetryJob.class);
-
     private final EvalRunStore evalRunStore;
     private final Recording recording;
     private final EvalRecords evalRecords;
