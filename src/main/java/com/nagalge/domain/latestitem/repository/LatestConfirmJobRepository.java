@@ -29,7 +29,7 @@ public class LatestConfirmJobRepository {
     }
 
     // 다시 확정한 값의 반영. 첫 확정과 달리 초안(JOB-06)으로 이어지면 안 되므로 중복 방지 키를 따로 쓴다.
-    // TODO: JOB-05가 이 작업을 가져가 반영한 뒤 JOB-07을 등록해야 한다. 그 전에는 대기로 남는다
+    // JOB-05가 그래프 반영을 끝내면 같은 회차에 JOB-07을 등록한다.
     public void enqueueReconfirm(long companyId, long handoverId, UUID roundKey, JsonNode payload) {
         jdbcClient.sql("""
                         insert into jobs (company_id, handover_id, kind, status, round_key, dedupe_key, payload)
