@@ -5,6 +5,7 @@ import java.util.Comparator;
 import java.util.List;
 import java.util.Objects;
 
+/** 승인본 저장에 쓰는 항목과 출처의 스냅샷이다. */
 public record GraphApprovalSnapshot(List<Item> items) {
 
     public GraphApprovalSnapshot {
@@ -14,7 +15,13 @@ public record GraphApprovalSnapshot(List<Item> items) {
         }
     }
 
-    public record Item(String questionId, String title, String value, String materialValue, List<Citation> citations) {
+    public record Item(
+            String questionId,
+            String title,
+            String value,
+            String materialValue, // 비교 자료가 없는 항목은 null
+            List<Citation> citations
+    ) {
         public Item {
             requireText(questionId, "questionId");
             requireText(title, "title");
@@ -33,7 +40,12 @@ public record GraphApprovalSnapshot(List<Item> items) {
     }
 
     public record Citation(
-            Target target, Kind kind, String sourceId, String fileName, String location, String date
+            Target target,
+            Kind kind,
+            String sourceId,
+            String fileName, // 작성자 근거는 파일 이름이 없어 null
+            String location, // 작성자 근거는 파일 위치가 없어 null
+            String date // 자료에 결정 날짜가 없으면 null
     ) {
         public Citation {
             Objects.requireNonNull(target, "target");

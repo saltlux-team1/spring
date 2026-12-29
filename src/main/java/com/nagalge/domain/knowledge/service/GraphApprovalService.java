@@ -18,11 +18,15 @@ import com.nagalge.domain.knowledge.dto.GraphApprovalSnapshot.Item;
 import com.nagalge.domain.knowledge.dto.GraphApprovalSnapshot.Kind;
 import com.nagalge.domain.knowledge.dto.GraphApprovalSnapshot.Target;
 import com.nagalge.domain.knowledge.dto.GraphExtractionRequest.Scope;
+import lombok.RequiredArgsConstructor;
 import org.neo4j.driver.Driver;
+import org.neo4j.driver.Record;
 import org.springframework.stereotype.Service;
 import tools.jackson.databind.ObjectMapper;
 
+/** API-036의 그래프 버전을 준비하고 공개된 승인본과 근거를 조회한다. */
 @Service
+@RequiredArgsConstructor
 public class GraphApprovalService {
 
     static final String LOCK_REVISION = """
@@ -44,21 +48,16 @@ public class GraphApprovalService {
             """;
 
     private final Driver driver;
-    private final ObjectMapper json;
-
-    public GraphApprovalService(Driver driver, ObjectMapper json) {
-        this.driver = driver;
-        this.json = json;
-    }
+    private final ObjectMapper objectMapper;
 
     public void prepare(Scope scope, UUID graphRevision, GraphApprovalSnapshot snapshot) {
         var parameters = revisionParameters(scope, graphRevision);
-        parameters.put("fingerprint", fingerprint(json.writeValueAsString(snapshot)));
-        parameters.put("items", factRows(snapshot));
+        parameters.put("fingerprint", fingerprint(objectMapper.writeValueAsString(snapshot)));
+        parameters.put("items", toFactRows(snapshot));
         try (var session = driver.session()) {
-            session.executeWriteWithoutResult(tx -> {
-                // Serialize preparation, publication and rollback for the same graph revision.
-                var revision = tx.run("""
+            session.executeWriteWithoutResult(transaction -> {
+                // 같은 버전의 준비·공개·되돌리기가 엇갈리지 않도록 버전을 먼저 잠근다.
+                var revision = transaction.run("""
                         MERGE (revision:ApprovedGraphVersion {
                             companyId: $companyId, handoverId: $handoverId, graphRevision: $graphRevision
                         })
@@ -73,7 +72,7 @@ public class GraphApprovalService {
                     return;
                 }
 
-                tx.run("""
+                transaction.run("""
                         MATCH (revision:ApprovedGraphVersion {
                             companyId: $companyId, handoverId: $handoverId, graphRevision: $graphRevision
                         })
@@ -98,15 +97,15 @@ public class GraphApprovalService {
         }
     }
 
-    // The caller publishes the revision after the relational approval or reply transaction commits.
+    /** 호출부가 승인본과 연결할 그래프 버전을 공개한다. */
     public void publish(Scope scope, UUID graphRevision) {
         var parameters = revisionParameters(scope, graphRevision);
         try (var session = driver.session()) {
-            session.executeWriteWithoutResult(tx -> {
-                if (tx.run(LOCK_REVISION, parameters).list().isEmpty()) {
+            session.executeWriteWithoutResult(transaction -> {
+                if (transaction.run(LOCK_REVISION, parameters).list().isEmpty()) {
                     throw new IllegalStateException("No prepared graph revision to publish");
                 }
-                tx.run("""
+                transaction.run("""
                         MATCH (revision:ApprovedGraphVersion {
                             companyId: $companyId, handoverId: $handoverId, graphRevision: $graphRevision
                         })
@@ -119,12 +118,12 @@ public class GraphApprovalService {
     public boolean rollbackPending(Scope scope, UUID graphRevision) {
         var parameters = revisionParameters(scope, graphRevision);
         try (var session = driver.session()) {
-            return session.executeWrite(tx -> {
-                var revisions = tx.run(LOCK_REVISION, parameters).list();
+            return session.executeWrite(transaction -> {
+                var revisions = transaction.run(LOCK_REVISION, parameters).list();
                 if (revisions.isEmpty() || revisions.getFirst().get("published").asBoolean()) {
                     return false;
                 }
-                tx.run("""
+                transaction.run("""
                         MATCH (node {companyId: $companyId, handoverId: $handoverId, graphRevision: $graphRevision})
                         WHERE node:ApprovedGraphVersion OR node:ApprovedFact OR node:ApprovedSource
                            OR node:ApprovedInquiryReply
@@ -171,25 +170,40 @@ public class GraphApprovalService {
                 RETURN fact.questionId AS questionId, fact.title AS title, fact.value AS value,
                        collect(source { .kind, .sourceId, .fileName, .location, .date }) AS sources
                 """).withParameters(parameters).execute().records().stream().findFirst()
-                .map(row -> new ApprovedAnswer(
-                        row.get("questionId").asString(),
-                        row.get("title").asString(),
-                        row.get("value").asString(),
-                        row.get("sources").asList(source -> new AnswerSource(
-                                Kind.valueOf(source.get("kind").asString()),
-                                source.get("sourceId").asString(),
-                                source.get("fileName").asString(null),
-                                source.get("location").asString(null),
-                                source.get("date").asString(null)
-                        ))
-                ));
+                .map(GraphApprovalService::toApprovedAnswer);
     }
 
-    public record ApprovedAnswer(String questionId, String title, String value, List<AnswerSource> sources) { }
+    public record ApprovedAnswer(
+            String questionId,
+            String title,
+            String value,
+            List<AnswerSource> sources
+    ) { }
 
-    public record AnswerSource(Kind kind, String sourceId, String fileName, String location, String date) { }
+    public record AnswerSource(
+            Kind kind,
+            String sourceId,
+            String fileName, // 작성자 근거는 파일 정보가 없어 null
+            String location,
+            String date // 결정 날짜를 모르면 null
+    ) { }
 
-    private static List<Map<String, Object>> factRows(GraphApprovalSnapshot snapshot) {
+    private static ApprovedAnswer toApprovedAnswer(Record row) {
+        return new ApprovedAnswer(
+                row.get("questionId").asString(),
+                row.get("title").asString(),
+                row.get("value").asString(),
+                row.get("sources").asList(source -> new AnswerSource(
+                        Kind.valueOf(source.get("kind").asString()),
+                        source.get("sourceId").asString(),
+                        source.get("fileName").asString(null),
+                        source.get("location").asString(null),
+                        source.get("date").asString(null)
+                ))
+        );
+    }
+
+    private static List<Map<String, Object>> toFactRows(GraphApprovalSnapshot snapshot) {
         var sourceMetadata = new HashMap<List<String>, Map<String, Object>>();
         var facts = new ArrayList<Map<String, Object>>();
         for (Item item : snapshot.items()) {
