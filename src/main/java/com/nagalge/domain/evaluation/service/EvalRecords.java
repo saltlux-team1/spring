@@ -23,44 +23,44 @@ public class EvalRecords {
     private static final TypeReference<List<Span>> SPANS = new TypeReference<>() {};
     private static final TypeReference<List<FactJudgement>> JUDGEMENTS = new TypeReference<>() {};
 
-    private final ObjectMapper json;
+    private final ObjectMapper objectMapper;
 
-    public EvalRecords(ObjectMapper json) {
-        this.json = json;
+    public EvalRecords(ObjectMapper objectMapper) {
+        this.objectMapper = objectMapper;
     }
 
-    public RecordRequest request(Scope scope, EvalRun run, UUID recordId, List<EvalResult> rows) {
-        return new RecordRequest(scope, run.id(), recordId, run.purpose(), run.searchMode(), run.startedAt(),
-                summaries(run, rows), rows.stream().map(this::item).toList());
+    public RecordRequest toRequest(Scope scope, EvalRun run, UUID recordId, List<EvalResult> rows) {
+        return new RecordRequest(scope, run.getId().toString(), recordId, run.getPurpose(), run.getSearchMode(), run.getStartedAt(),
+                toModeSummaries(run, rows), rows.stream().map(this::toRecordItem).toList());
     }
 
     /** 검색 방식별 집계. 정확도 = 채점한 문항 점수 평균 ÷ 5, 검색 지표는 채점한 문항만으로 */
-    List<ModeSummary> summaries(EvalRun run, List<EvalResult> rows) {
-        List<String> modes = run.searchMode().equals("compare") ? List.of("graph", "vector") : List.of("graph");
-        List<ModeSummary> out = new ArrayList<>();
+    List<ModeSummary> toModeSummaries(EvalRun run, List<EvalResult> rows) {
+        List<String> modes = run.getSearchMode().equals("compare") ? List.of("graph", "vector") : List.of("graph");
+        List<ModeSummary> summaries = new ArrayList<>();
         for (String mode : modes) {
-            List<EvalResult> mine = rows.stream().filter(r -> r.searchMode().equals(mode)).toList();
-            List<EvalResult> graded = mine.stream().filter(r -> r.result().equals("graded")).toList();
-            OptionalDouble avg = graded.stream().mapToInt(r -> r.score().intValue()).average();
-            var metrics = RetrievalMetrics.average(graded.stream()
-                    .map(r -> RetrievalMetrics.of(read(r.evidence(), SPANS, List.of()),
-                            read(r.evidenceSpans(), SPANS, null)))
+            List<EvalResult> modeRows = rows.stream().filter(result -> result.getSearchMode().equals(mode)).toList();
+            List<EvalResult> graded = modeRows.stream().filter(result -> result.getResult().equals("graded")).toList();
+            OptionalDouble averageScore = graded.stream().mapToInt(result -> result.getScore().intValue()).average();
+            RetrievalMetrics.Summary metrics = RetrievalMetrics.average(graded.stream()
+                    .map(result -> RetrievalMetrics.of(read(result.getEvidence(), SPANS, List.of()),
+                            read(result.getEvidenceSpans(), SPANS, null)))
                     .toList());
-            out.add(new ModeSummary(mode, avg.isPresent() ? avg.getAsDouble() / 5 : null,
+            summaries.add(new ModeSummary(mode, averageScore.isPresent() ? averageScore.getAsDouble() / 5 : null,
                     metrics.recallAt5(), metrics.precisionAt5(), metrics.mrr(), graded.size(),
-                    (int) mine.stream().filter(r -> r.result().equals("error")).count(),
-                    mine.stream().map(EvalResult::costUsd).reduce(BigDecimal.ZERO, BigDecimal::add)));
+                    (int) modeRows.stream().filter(result -> result.getResult().equals("error")).count(),
+                    modeRows.stream().map(EvalResult::getCostUsd).reduce(BigDecimal.ZERO, BigDecimal::add)));
         }
-        return out;
+        return summaries;
     }
 
-    private RecordItem item(EvalResult r) {
-        return new RecordItem(r.id(), r.searchMode(), r.question(), r.expectedAnswer(), r.answer(), r.result(),
-                r.score() == null ? null : r.score().intValue(), read(r.factJudgements(), JUDGEMENTS, List.of()),
-                read(r.evidenceSpans(), SPANS, List.of()), read(r.evidence(), SPANS, List.of()));
+    private RecordItem toRecordItem(EvalResult result) {
+        return new RecordItem(result.getId().toString(), result.getSearchMode(), result.getQuestion(), result.getExpectedAnswer(), result.getAnswer(), result.getResult(),
+                result.getScore() == null ? null : result.getScore().intValue(), read(result.getFactJudgements(), JUDGEMENTS, List.of()),
+                read(result.getEvidenceSpans(), SPANS, List.of()), read(result.getEvidence(), SPANS, List.of()));
     }
 
     private <T> T read(String raw, TypeReference<T> type, T fallback) {
-        return raw == null ? fallback : json.readValue(raw, type);
+        return raw == null ? fallback : objectMapper.readValue(raw, type);
     }
 }

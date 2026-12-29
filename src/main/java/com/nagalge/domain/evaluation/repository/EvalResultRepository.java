@@ -34,7 +34,7 @@ public interface EvalResultRepository extends JpaRepository<EvalResult, Long> {
                   from eval_results group by run_id, question) q
             group by run_id
             """, nativeQuery = true)
-    List<RunProgress> progressByRun();
+    List<RunProgress> findProgressByRun();
 
     // API-057: 실행·검색 방식마다 채점한 문항 수와 점수 합, 오류 수, 비용
     @Query(value = """
@@ -45,5 +45,5 @@ public interface EvalResultRepository extends JpaRepository<EvalResult, Long> {
                    sum(cost_usd) as "costUsd"
             from eval_results group by run_id, search_mode
             """, nativeQuery = true)
-    List<RunModeTotals> totalsByRunAndMode();
+    List<RunModeTotals> findTotalsByRunAndMode();
 }

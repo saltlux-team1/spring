@@ -30,27 +30,27 @@ public class EvalRunJob {
     private static final Logger log = LoggerFactory.getLogger(EvalRunJob.class);
     private static final TypeReference<List<String>> STRINGS = new TypeReference<>() {};
 
-    private final EvalRunStore store;
-    private final BetabotAnswers answers;
+    private final EvalRunStore evalRunStore;
+    private final BetabotAnswers betabotAnswers;
     private final Grading grading;
     private final Recording recording;
-    private final EvalRecords records;
-    private final ObjectMapper json;
+    private final EvalRecords evalRecords;
+    private final ObjectMapper objectMapper;
     private final Duration lease;
     private final int answerAttempts;
     private final long answerRetryWaitMs;
 
-    public EvalRunJob(EvalRunStore store, BetabotAnswers answers, Grading grading, Recording recording,
-                      EvalRecords records, ObjectMapper json,
+    public EvalRunJob(EvalRunStore evalRunStore, BetabotAnswers betabotAnswers, Grading grading, Recording recording,
+                      EvalRecords evalRecords, ObjectMapper objectMapper,
                       @Value("${nagalge.eval.lease-seconds:300}") long leaseSeconds,
                       @Value("${nagalge.eval.answer-attempts:2}") int answerAttempts,
                       @Value("${nagalge.eval.answer-retry-wait-ms:1000}") long answerRetryWaitMs) {
-        this.store = store;
-        this.answers = answers;
+        this.evalRunStore = evalRunStore;
+        this.betabotAnswers = betabotAnswers;
         this.grading = grading;
         this.recording = recording;
-        this.records = records;
-        this.json = json;
+        this.evalRecords = evalRecords;
+        this.objectMapper = objectMapper;
         this.lease = Duration.ofSeconds(leaseSeconds);
         this.answerAttempts = Math.max(1, answerAttempts);
         this.answerRetryWaitMs = answerRetryWaitMs;
@@ -65,10 +65,10 @@ public class EvalRunJob {
 
     /** 실행 하나를 잡아 끝까지(또는 실행권을 잃을 때까지) 처리한다. 잡은 실행이 없으면 false */
     public boolean runOnce() {
-        Claim claim = store.claim(lease);
+        Claim claim = evalRunStore.claimRun(lease);
         if (claim == null) return false;
         try {
-            process(claim);
+            evaluate(claim);
         } catch (LeaseLost e) {
             log.warn("평가 실행 {} 실행권을 잃어 멈춤", claim.runId());
         } catch (RuntimeException e) {
@@ -78,16 +78,16 @@ public class EvalRunJob {
         return true;
     }
 
-    private void process(Claim claim) {
+    private void evaluate(Claim claim) {
         Scope scope = new Scope(Long.toString(claim.companyId()), Long.toString(claim.handoverId()));
-        EvalResult row;
-        while ((row = store.nextPending(claim, lease)) != null) {
+        EvalResult result;
+        while ((result = evalRunStore.nextPending(claim, lease)) != null) {
             try {
-                handle(claim, scope, row);
+                evaluateQuestion(claim, scope, result);
             } catch (EvalAiException e) {
                 // 전체 진행 불가: 남은 문항은 대기로 둔 채 실행을 끝낸다
                 log.error("평가 실행 {} 실패: {}", claim.runId(), e.getMessage());
-                store.fail(claim, lease, e.code());
+                evalRunStore.fail(claim, lease, e.code());
                 return;
             }
         }
@@ -95,49 +95,49 @@ public class EvalRunJob {
     }
 
     /** 문항 하나. 문항 오류는 여기서 error 로 저장하고, 실행 전체 오류(fatal)만 밖으로 던진다 */
-    private void handle(Claim claim, Scope scope, EvalResult row) {
+    private void evaluateQuestion(Claim claim, Scope scope, EvalResult result) {
         Call call = new Call(scope, runScope(claim), UUID.randomUUID().toString());
         List<AiCall> calls = new ArrayList<>();
 
         Answer answer;
         try {
-            answer = answer(call, new AnswerRequest(scope, row.question(), row.searchMode()));
+            answer = answer(call, new AnswerRequest(scope, result.getQuestion(), result.getSearchMode()));
         } catch (EvalAiException e) {
             if (e.fatal()) throw e;
-            log.warn("평가 결과 {} 답 실패: {}", row.id(), e.getMessage());
-            store.saveError(claim, lease, row.rawId(), null, "[]", calls);
+            log.warn("평가 결과 {} 답 실패: {}", result.getId(), e.getMessage());
+            evalRunStore.saveError(claim, lease, result.getId(), null, "[]", calls);
             return;
         }
         if (answer.aiCalls() != null) calls.addAll(answer.aiCalls());
         List<Span> evidence = answer.evidence() == null ? List.of() : answer.evidence();
-        String evidenceJson = json.writeValueAsString(evidence);
+        String evidenceJson = objectMapper.writeValueAsString(evidence);
         if (answer.answer() == null || answer.answer().isBlank()) {
-            log.warn("평가 결과 {} 빈 답", row.id());
-            store.saveError(claim, lease, row.rawId(), answer.answer(), evidenceJson, calls);
+            log.warn("평가 결과 {} 빈 답", result.getId());
+            evalRunStore.saveError(claim, lease, result.getId(), answer.answer(), evidenceJson, calls);
             return;
         }
 
         Grade grade;
         try {
-            grade = grading.grade(call, new GradeRequest(scope, Long.toString(claim.runId()), row.id(),
-                    row.question(), row.expectedAnswer(), read(row.requiredFacts(), STRINGS, List.of()),
-                    read(row.optionalFacts(), STRINGS, List.of()), answer.answer()));
+            grade = grading.grade(call, new GradeRequest(scope, Long.toString(claim.runId()), result.getId().toString(),
+                    result.getQuestion(), result.getExpectedAnswer(), read(result.getRequiredFacts(), STRINGS, List.of()),
+                    read(result.getOptionalFacts(), STRINGS, List.of()), answer.answer()));
         } catch (EvalAiException e) {
             if (e.fatal()) throw e;
-            log.warn("평가 결과 {} 채점 실패: {}", row.id(), e.getMessage());
-            store.saveError(claim, lease, row.rawId(), answer.answer(), evidenceJson, calls);
+            log.warn("평가 결과 {} 채점 실패: {}", result.getId(), e.getMessage());
+            evalRunStore.saveError(claim, lease, result.getId(), answer.answer(), evidenceJson, calls);
             return;
         }
         if (grade.aiCalls() != null) calls.addAll(grade.aiCalls());
-        store.saveGraded(claim, lease, row.rawId(), answer.answer(), evidenceJson,
-                json.writeValueAsString(grade.factJudgements()), grade.score(), calls);
+        evalRunStore.saveGraded(claim, lease, result.getId(), answer.answer(), evidenceJson,
+                objectMapper.writeValueAsString(grade.factJudgements()), grade.score(), calls);
     }
 
     /** IAPI-007 은 총 answerAttempts 번(1초 간격) 부른다. 채점 재시도는 AI 서버(IAPI-009)가 한다 */
     private Answer answer(Call call, AnswerRequest request) {
         for (int attempt = 1; ; attempt++) {
             try {
-                return answers.answer(call, request);
+                return betabotAnswers.answer(call, request);
             } catch (EvalAiException e) {
                 if (e.fatal() || !e.retryable() || attempt >= answerAttempts) throw e;
                 sleep(answerRetryWaitMs);
@@ -146,15 +146,15 @@ public class EvalRunJob {
     }
 
     private void record(Claim claim, Scope scope) {
-        UUID recordId = store.recordId(claim, lease);
-        RecordRequest request = records.request(scope, store.run(claim.runId()), recordId, store.rows(claim.runId()));
+        UUID recordId = evalRunStore.recordId(claim, lease);
+        RecordRequest request = evalRecords.toRequest(scope, evalRunStore.getRun(claim.runId()), recordId, evalRunStore.listResults(claim.runId()));
         Call call = new Call(scope, runScope(claim), UUID.randomUUID().toString());
         try {
             Recorded recorded = recording.record(call, request);
-            store.complete(claim, lease, recorded.url());
+            evalRunStore.complete(claim, lease, recorded.url());
         } catch (EvalAiException e) {
             log.error("평가 실행 {} LangSmith 기록 실패: {}", claim.runId(), e.getMessage());
-            store.recordFailed(claim, lease, e.code());
+            evalRunStore.recordFailed(claim, lease, e.code());
         }
     }
 
@@ -164,7 +164,7 @@ public class EvalRunJob {
     }
 
     private <T> T read(String raw, TypeReference<T> type, T fallback) {
-        return raw == null ? fallback : json.readValue(raw, type);
+        return raw == null ? fallback : objectMapper.readValue(raw, type);
     }
 
     private static void sleep(long ms) {

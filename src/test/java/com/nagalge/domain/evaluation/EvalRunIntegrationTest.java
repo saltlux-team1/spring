@@ -208,7 +208,7 @@ class EvalRunIntegrationTest {
             EvalResult row = results.findById(resultId).orElseThrow();
             deleting.executeWithoutResult(d -> jdbc.update("delete from golden_questions where id = "
                     + "(select golden_question_id from eval_results where id = ?)", resultId));
-            row.failed("답", "[]", BigDecimal.ZERO);
+            row.markError("답", "[]", BigDecimal.ZERO);
         });
 
         Map<String, Object> saved = jdbc.queryForMap(

@@ -27,22 +27,22 @@ class EvalRunDetailsTest {
 
     private static EvalRun run(String mode) {
         EvalRun run = mock(EvalRun.class);
-        when(run.id()).thenReturn("61");
-        when(run.searchMode()).thenReturn(mode);
+        when(run.getId()).thenReturn(61L);
+        when(run.getSearchMode()).thenReturn(mode);
         return run;
     }
 
     private static EvalResult row(String mode, String question, String result, Integer score) {
         EvalResult r = mock(EvalResult.class);
-        when(r.searchMode()).thenReturn(mode);
-        when(r.question()).thenReturn(question);
-        when(r.result()).thenReturn(result);
-        when(r.score()).thenReturn(score == null ? null : score.shortValue());
-        when(r.costUsd()).thenReturn(BigDecimal.ZERO);
-        when(r.requiredFacts()).thenReturn("[\"매월 마지막 영업일\",\"오후 6시\"]");
-        when(r.optionalFacts()).thenReturn("[\"휴일이면 앞당김\"]");
-        when(r.evidenceSpans()).thenReturn(GOLD);
-        when(r.evidence()).thenReturn(MISS_THEN_HIT);
+        when(r.getSearchMode()).thenReturn(mode);
+        when(r.getQuestion()).thenReturn(question);
+        when(r.getResult()).thenReturn(result);
+        when(r.getScore()).thenReturn(score == null ? null : score.shortValue());
+        when(r.getCostUsd()).thenReturn(BigDecimal.ZERO);
+        when(r.getRequiredFacts()).thenReturn("[\"매월 마지막 영업일\",\"오후 6시\"]");
+        when(r.getOptionalFacts()).thenReturn("[\"휴일이면 앞당김\"]");
+        when(r.getEvidenceSpans()).thenReturn(GOLD);
+        when(r.getEvidence()).thenReturn(MISS_THEN_HIT);
         return r;
     }
 
@@ -53,7 +53,7 @@ class EvalRunDetailsTest {
                 row("graph", "5점", "graded", 5), row("graph", "오류", "error", null),
                 row("graph", "대기", "pending", null));
 
-        assertThat(details.of(run("graph"), rows).failures()).extracting(Failure::question)
+        assertThat(details.toDetail(run("graph"), rows).failures()).extracting(Failure::question)
                 .containsExactly("1점", "4점", "오류");
     }
 
@@ -61,12 +61,12 @@ class EvalRunDetailsTest {
     @DisplayName("사실별 판정을 필수·부가로 나눠 사실과 같은 순서로 주고, 정답 구간과 검색 순위를 그대로 준다")
     void failure() {
         EvalResult r = row("vector", "월말 정산 마감일은?", "graded", 2);
-        when(r.factJudgements()).thenReturn("""
+        when(r.getFactJudgements()).thenReturn("""
                 [{"kind":"required","fact":"매월 마지막 영업일","verdict":"wrong"},
                  {"kind":"required","fact":"오후 6시","verdict":"missing"},
                  {"kind":"optional","fact":"휴일이면 앞당김","verdict":"correct"}]""");
 
-        Failure f = details.of(run("compare"), List.of(r)).failures().getFirst();
+        Failure f = details.toDetail(run("compare"), List.of(r)).failures().getFirst();
         assertThat(f.factVerdicts()).isEqualTo(new FactVerdicts(List.of("wrong", "missing"), List.of("correct")));
         assertThat(f.score()).isEqualTo(2);
         assertThat(f.requiredFacts()).containsExactly("매월 마지막 영업일", "오후 6시");
@@ -77,7 +77,7 @@ class EvalRunDetailsTest {
     @Test
     @DisplayName("오류 문항은 판정과 점수가 null 이다")
     void error() {
-        Failure f = details.of(run("graph"), List.of(row("graph", "q", "error", null))).failures().getFirst();
+        Failure f = details.toDetail(run("graph"), List.of(row("graph", "q", "error", null))).failures().getFirst();
         assertThat(f.factVerdicts()).isNull();
         assertThat(f.score()).isNull();
     }
@@ -87,8 +87,8 @@ class EvalRunDetailsTest {
     void retrieval() {
         List<EvalResult> rows = List.of(row("graph", "q", "graded", 5), row("vector", "q", "error", null));
 
-        assertThat(details.of(run("compare"), rows).retrieval()).isEqualTo(
+        assertThat(details.toDetail(run("compare"), rows).retrieval()).isEqualTo(
                 new Retrieval(new RetrievalScores(1.0, 0.2, 0.5), new RetrievalScores(null, null, null)));
-        assertThat(details.of(run("graph"), rows.subList(0, 1)).retrieval().vector()).isNull();
+        assertThat(details.toDetail(run("graph"), rows.subList(0, 1)).retrieval().vector()).isNull();
     }
 }

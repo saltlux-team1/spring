@@ -31,42 +31,42 @@ public class AiServerHttp {
     private static final Set<String> FATAL = Set.of(
             "SERVICE_UNAUTHORIZED", "RUN_SCOPE_INVALID", "GRAPH_SCOPE_MISMATCH", "AI_PROVIDER_UNCONFIGURED");
 
-    private final RestClient client;
-    private final String token;
-    private final ObjectMapper json;
+    private final RestClient restClient;
+    private final String serviceToken;
+    private final ObjectMapper objectMapper;
 
     public AiServerHttp(
             @Value("${nagalge.ai.base-url}") String baseUrl,
-            @Value("${nagalge.internal.backend-service-token}") String token,
+            @Value("${nagalge.internal.backend-service-token}") String serviceToken,
             @Value("${nagalge.ai.connect-timeout-ms:3000}") int connectTimeoutMs,
             @Value("${nagalge.ai.read-timeout-ms:60000}") int readTimeoutMs,
-            ObjectMapper json) {
-        var http = HttpClient.newBuilder().connectTimeout(Duration.ofMillis(connectTimeoutMs)).build();
-        var factory = new JdkClientHttpRequestFactory(http);
-        factory.setReadTimeout(Duration.ofMillis(readTimeoutMs));
-        this.client = RestClient.builder().baseUrl(baseUrl).requestFactory(factory).build();
-        this.token = token;
-        this.json = json;
+            ObjectMapper objectMapper) {
+        HttpClient httpClient = HttpClient.newBuilder().connectTimeout(Duration.ofMillis(connectTimeoutMs)).build();
+        JdkClientHttpRequestFactory requestFactory = new JdkClientHttpRequestFactory(httpClient);
+        requestFactory.setReadTimeout(Duration.ofMillis(readTimeoutMs));
+        this.restClient = RestClient.builder().baseUrl(baseUrl).requestFactory(requestFactory).build();
+        this.serviceToken = serviceToken;
+        this.objectMapper = objectMapper;
     }
 
     public <T> T post(String path, Call call, Object body, Class<T> type) {
-        if (token == null || token.isBlank()) {
+        if (serviceToken == null || serviceToken.isBlank()) {
             throw new EvalAiException("SERVICE_UNAUTHORIZED", true, false, "nagalge.internal.backend-service-token 없음");
         }
         T result;
         try {
-            result = client.post()
+            result = restClient.post()
                     .uri(path)
-                    .headers(h -> {
-                        h.setBearerAuth(token);
-                        h.set("X-Run-Scope", call.runScope());
-                        h.set("X-Trace-Id", call.traceId());
+                    .headers(headers -> {
+                        headers.setBearerAuth(serviceToken);
+                        headers.set("X-Run-Scope", call.runScope());
+                        headers.set("X-Trace-Id", call.traceId());
                     })
                     .contentType(MediaType.APPLICATION_JSON)
                     .body(body)
                     .retrieve()
-                    .onStatus(HttpStatusCode::isError, (req, res) -> {
-                        throw error(res);
+                    .onStatus(HttpStatusCode::isError, (request, response) -> {
+                        throw toException(response);
                     })
                     .body(type);
         } catch (ResourceAccessException e) {
@@ -84,12 +84,12 @@ public class AiServerHttp {
         return result;
     }
 
-    private EvalAiException error(ClientHttpResponse res) throws IOException {
-        int status = res.getStatusCode().value();
+    private EvalAiException toException(ClientHttpResponse response) throws IOException {
+        int status = response.getStatusCode().value();
         String code = null;
         Boolean retryable = null;
         try {
-            JsonNode body = json.readTree(res.getBody().readAllBytes());
+            JsonNode body = objectMapper.readTree(response.getBody().readAllBytes());
             if (body != null && body.hasNonNull("businessCode")) code = body.get("businessCode").asString();
             if (body != null && body.hasNonNull("retryable")) retryable = body.get("retryable").asBoolean();
         } catch (RuntimeException ignored) {

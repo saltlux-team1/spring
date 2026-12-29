@@ -29,16 +29,16 @@ public class GoldenSetService {
     static final long MAX_FILE_BYTES = 5 * 1024 * 1024;
 
     private final Sessions sessions;
-    private final GoldenSetParser parser;
-    private final GoldenQuestionRepository questions;
-    private final ObjectMapper json;
+    private final GoldenSetParser goldenSetParser;
+    private final GoldenQuestionRepository goldenQuestionRepository;
+    private final ObjectMapper objectMapper;
 
-    public GoldenSetService(Sessions sessions, GoldenSetParser parser, GoldenQuestionRepository questions,
-                            ObjectMapper json) {
+    public GoldenSetService(Sessions sessions, GoldenSetParser goldenSetParser, GoldenQuestionRepository goldenQuestionRepository,
+                            ObjectMapper objectMapper) {
         this.sessions = sessions;
-        this.parser = parser;
-        this.questions = questions;
-        this.json = json;
+        this.goldenSetParser = goldenSetParser;
+        this.goldenQuestionRepository = goldenQuestionRepository;
+        this.objectMapper = objectMapper;
     }
 
     /**
@@ -52,53 +52,53 @@ public class GoldenSetService {
                     List.of(new FieldErrorDetail("purpose", "invalid_format")), null);
         }
         List<GoldenQuestion> found = purpose == null
-                ? questions.findAllByOrderByIdAsc()
-                : questions.findByPurposeOrderByIdAsc(purpose);
-        return new ListResponse(questions.countByPurpose("dev"), questions.countByPurpose("test"),
-                found.stream().map(q -> Item.of(q, json)).toList());
+                ? goldenQuestionRepository.findAllByOrderByIdAsc()
+                : goldenQuestionRepository.findByPurposeOrderByIdAsc(purpose);
+        return new ListResponse(goldenQuestionRepository.countByPurpose("dev"), goldenQuestionRepository.countByPurpose("test"),
+                found.stream().map(goldenQuestion -> Item.of(goldenQuestion, objectMapper)).toList());
     }
 
     /** API-051 골든셋 올리기. 검증을 모두 통과해야 기존 세트를 통째로 바꾼다 */
     public UploadResponse upload(String token, UUID key, MultipartFile file) {
-        Member m = sessions.current(token);
-        m.require("super_admin");
-        byte[] content = read(file);
+        Member member = sessions.current(token);
+        member.require("super_admin");
+        byte[] content = readFile(file);
         // 같은 요청 키는 파일 내용이 같을 때만 첫 응답을 돌려준다 (DEC-API-06)
         Map<String, String> fingerprint = Map.of("fileSha256", sha256(content));
-        return sessions.once(m, "golden-set", key, fingerprint, UploadResponse.class, () -> replace(content));
+        return sessions.once(member, "golden-set", key, fingerprint, UploadResponse.class, () -> replace(content));
     }
 
     private UploadResponse replace(byte[] content) {
-        List<Row> rows = parser.parse(content);
-        questions.lockForReplace();
+        List<Row> rows = goldenSetParser.parse(content);
+        goldenQuestionRepository.lockForReplace();
         // 지운 문항을 가리키던 평가 결과는 golden_question_id 만 비고, 고정해 둔 질문·사실은 남는다
-        questions.deleteAllInBatch();
+        goldenQuestionRepository.deleteAllInBatch();
         OffsetDateTime now = sessions.now();
-        questions.saveAll(rows.stream()
-                .map(r -> new GoldenQuestion(r.purpose(), r.question(), r.expectedAnswer(),
-                        r.requiredFacts(), r.optionalFacts(), r.evidenceSpans(), now))
+        goldenQuestionRepository.saveAll(rows.stream()
+                .map(row -> new GoldenQuestion(row.purpose(), row.question(), row.expectedAnswer(),
+                        row.requiredFacts(), row.optionalFacts(), row.evidenceSpans(), now))
                 .toList());
-        int dev = (int) rows.stream().filter(r -> r.purpose().equals("dev")).count();
-        return new UploadResponse(dev, rows.size() - dev);
+        int devCount = (int) rows.stream().filter(row -> row.purpose().equals("dev")).count();
+        return new UploadResponse(devCount, rows.size() - devCount);
     }
 
     /** API-053 문항 고치기. 진행 중이거나 끝난 평가는 시작 때 복사한 내용을 쓰므로 다음 평가부터 적용된다 */
-    public EditResponse edit(String token, String questionId, JsonNode body) {
+    public EditResponse update(String token, String questionId, JsonNode body) {
         sessions.current(token).require("super_admin");
         long id = Sessions.parseId(questionId);
-        Edit edit = parser.parseEdit(body);
+        Edit edit = goldenSetParser.parseEdit(body);
         // 행만 잠그면 전체 교체와 교착이 생기고, 같은 질문을 동시에 저장하는 것도 막지 못한다
-        questions.lockForReplace();
-        GoldenQuestion q = questions.findById(id).orElseThrow(() -> new BusinessException(NOT_FOUND));
-        if (!q.updatedAt().toInstant().equals(edit.baseUpdatedAt().toInstant())) {
+        goldenQuestionRepository.lockForReplace();
+        GoldenQuestion goldenQuestion = goldenQuestionRepository.findById(id).orElseThrow(() -> new BusinessException(NOT_FOUND));
+        if (!goldenQuestion.getUpdatedAt().toInstant().equals(edit.baseUpdatedAt().toInstant())) {
             throw new BusinessException(STALE_VERSION);
         }
-        if (questions.existsByQuestionAndIdNot(edit.question(), id)) {
+        if (goldenQuestionRepository.existsByQuestionAndIdNot(edit.question(), id)) {
             throw new BusinessException(DUPLICATE_QUESTION);
         }
-        q.edit(edit.question(), edit.expectedAnswer(), edit.requiredFacts(), edit.optionalFacts(),
+        goldenQuestion.update(edit.question(), edit.expectedAnswer(), edit.requiredFacts(), edit.optionalFacts(),
                 edit.evidenceSpans(), sessions.now());
-        return new EditResponse(Item.of(q, json));
+        return new EditResponse(Item.of(goldenQuestion, objectMapper));
     }
 
     /**
@@ -107,10 +107,10 @@ public class GoldenSetService {
      */
     public void delete(String token, String questionId) {
         sessions.current(token).require("super_admin");
-        questions.deleteQuestion(Sessions.parseId(questionId));
+        goldenQuestionRepository.deleteQuestion(Sessions.parseId(questionId));
     }
 
-    private byte[] read(MultipartFile file) {
+    private byte[] readFile(MultipartFile file) {
         if (file == null || file.isEmpty()) {
             throw new BusinessException(VALIDATION_FAILED, List.of(new FieldErrorDetail("file", "required")), null);
         }

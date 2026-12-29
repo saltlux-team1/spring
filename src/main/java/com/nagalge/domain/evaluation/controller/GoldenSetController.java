@@ -23,10 +23,10 @@ import java.util.UUID;
 @RequestMapping("/api/v1/admin")
 @Tag(name = "골든셋")
 public class GoldenSetController {
-    private final GoldenSetService goldenSets;
+    private final GoldenSetService goldenSetService;
 
-    public GoldenSetController(GoldenSetService goldenSets) {
-        this.goldenSets = goldenSets;
+    public GoldenSetController(GoldenSetService goldenSetService) {
+        this.goldenSetService = goldenSetService;
     }
 
     @PostMapping(path = "/golden-set", consumes = MediaType.MULTIPART_FORM_DATA_VALUE)
@@ -36,7 +36,7 @@ public class GoldenSetController {
             @AuthenticationPrincipal String token,
             @RequestHeader("Idempotency-Key") UUID key,
             @RequestPart("file") MultipartFile file) {
-        return goldenSets.upload(token, key, file);
+        return goldenSetService.upload(token, key, file);
     }
 
     @GetMapping("/golden-questions")
@@ -44,24 +44,24 @@ public class GoldenSetController {
     public ListResponse list(
             @AuthenticationPrincipal String token,
             @Parameter(description = "용도로 좁히기 (dev / test)") @RequestParam(required = false) String purpose) {
-        return goldenSets.list(token, purpose);
+        return goldenSetService.list(token, purpose);
     }
 
     @PutMapping("/golden-questions/{goldenQuestionId}")
     @Operation(operationId = "updateGoldenQuestion", summary = "골든셋 문항 고치기",
             requestBody = @io.swagger.v3.oas.annotations.parameters.RequestBody(required = true,
                     content = @Content(schema = @Schema(implementation = EditRequest.class))))
-    public EditResponse edit(
+    public EditResponse update(
             @AuthenticationPrincipal String token,
             @PathVariable String goldenQuestionId,
             @RequestBody JsonNode body) {
-        return goldenSets.edit(token, goldenQuestionId, body);
+        return goldenSetService.update(token, goldenQuestionId, body);
     }
 
     @DeleteMapping("/golden-questions/{goldenQuestionId}")
     @Operation(operationId = "deleteGoldenQuestion", summary = "골든셋 문항 삭제")
     @ResponseStatus(HttpStatus.NO_CONTENT)
     public void delete(@AuthenticationPrincipal String token, @PathVariable String goldenQuestionId) {
-        goldenSets.delete(token, goldenQuestionId);
+        goldenSetService.delete(token, goldenQuestionId);
     }
 }

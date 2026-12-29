@@ -19,7 +19,7 @@ public class MetricsService {
     public Metrics get(String token) {
         sessions.current(token).require("super_admin");
 
-        var totals = metricsRepository.findHandoverTotals();
+        MetricsRepository.HandoverTotals totals = metricsRepository.findHandoverTotals();
         return new Metrics(
                 totals.getApprovalRate(),
                 totals.getAvgWritingDays(),

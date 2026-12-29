@@ -21,22 +21,22 @@ import java.util.UUID;
 @RequestMapping("/api/v1/admin/eval-runs")
 @Tag(name = "평가")
 public class EvalRunController {
-    private final EvalRunService evalRuns;
+    private final EvalRunService evalRunService;
 
-    public EvalRunController(EvalRunService evalRuns) {
-        this.evalRuns = evalRuns;
+    public EvalRunController(EvalRunService evalRunService) {
+        this.evalRunService = evalRunService;
     }
 
     @GetMapping
     @Operation(operationId = "listEvalRuns", summary = "평가 결과 목록")
     public ListResponse list(@AuthenticationPrincipal String token) {
-        return evalRuns.list(token);
+        return evalRunService.list(token);
     }
 
     @GetMapping("/{runId}")
     @Operation(operationId = "getEvalRun", summary = "평가 결과 보기")
     public DetailResponse get(@AuthenticationPrincipal String token, @PathVariable String runId) {
-        return evalRuns.get(token, runId);
+        return evalRunService.get(token, runId);
     }
 
     @PostMapping
@@ -46,7 +46,7 @@ public class EvalRunController {
             @AuthenticationPrincipal String token,
             @RequestHeader("Idempotency-Key") UUID key,
             @Valid @RequestBody StartRequest body) {
-        return evalRuns.start(token, key, body);
+        return evalRunService.start(token, key, body);
     }
 
     @PostMapping("/{runId}/record-retry")
@@ -56,6 +56,6 @@ public class EvalRunController {
             @AuthenticationPrincipal String token,
             @PathVariable String runId,
             @RequestHeader("Idempotency-Key") UUID key) {
-        return evalRuns.retryRecord(token, runId, key);
+        return evalRunService.retryRecord(token, runId, key);
     }
 }

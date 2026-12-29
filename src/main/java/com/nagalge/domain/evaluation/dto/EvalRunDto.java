@@ -70,10 +70,10 @@ public class EvalRunDto {
     public record ModeTotals(long graded, long scoreSum, long errors, BigDecimal costUsd) {
         static final ModeTotals NONE = new ModeTotals(0, 0, 0, BigDecimal.ZERO);
 
-        static ModeTotals of(EvalResult r) {
-            boolean graded = r.result().equals("graded");
-            return new ModeTotals(graded ? 1 : 0, graded ? r.score().intValue() : 0,
-                    r.result().equals("error") ? 1 : 0, r.costUsd());
+        static ModeTotals of(EvalResult result) {
+            boolean graded = result.getResult().equals("graded");
+            return new ModeTotals(graded ? 1 : 0, graded ? result.getScore().intValue() : 0,
+                    result.getResult().equals("error") ? 1 : 0, result.getCostUsd());
         }
 
         ModeTotals plus(ModeTotals other) {
@@ -97,11 +97,11 @@ public class EvalRunDto {
             // 문항마다 아직 대기 중인 방식이 있는지
             Map<String, Boolean> pendingByQuestion = new HashMap<>();
             Map<String, ModeTotals> totals = new HashMap<>();
-            for (EvalResult r : results) {
-                pendingByQuestion.merge(r.question(), r.result().equals("pending"), Boolean::logicalOr);
-                totals.merge(r.searchMode(), ModeTotals.of(r), ModeTotals::plus);
+            for (EvalResult result : results) {
+                pendingByQuestion.merge(result.getQuestion(), result.getResult().equals("pending"), Boolean::logicalOr);
+                totals.merge(result.getSearchMode(), ModeTotals.of(result), ModeTotals::plus);
             }
-            int done = (int) pendingByQuestion.values().stream().filter(p -> !p).count();
+            int done = (int) pendingByQuestion.values().stream().filter(pending -> !pending).count();
             return of(run, new Progress(done, pendingByQuestion.size()), totals);
         }
 
@@ -109,13 +109,13 @@ public class EvalRunDto {
         public static Run of(EvalRun run, Progress progress, Map<String, ModeTotals> totals) {
             ModeTotals graph = totals.getOrDefault("graph", ModeTotals.NONE);
             ModeTotals vector = totals.getOrDefault("vector", ModeTotals.NONE);
-            boolean compare = run.searchMode().equals("compare");
-            return new Run(run.id(), run.purpose(), run.searchMode(), run.status(),
-                    kst(run.startedAt()), kst(run.finishedAt()), progress,
+            boolean compare = run.getSearchMode().equals("compare");
+            return new Run(run.getId().toString(), run.getPurpose(), run.getSearchMode(), run.getStatus(),
+                    kst(run.getStartedAt()), kst(run.getFinishedAt()), progress,
                     new Accuracy(graph.accuracy(), compare ? vector.accuracy() : null),
                     (int) (graph.errors() + vector.errors()),
                     new Cost(graph.costUsd().doubleValue(), compare ? vector.costUsd().doubleValue() : null),
-                    run.langsmithUrl(), run.failureCode());
+                    run.getLangsmithUrl(), run.getFailureCode());
         }
 
         private static OffsetDateTime kst(OffsetDateTime time) {

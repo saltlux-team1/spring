@@ -11,14 +11,14 @@ public final class EvalAiClientImpls {
     /** IAPI-009 POST /internal/v1/eval-gradings (ai 저장소 eval/feat/grading) */
     @Component
     public static class HttpGrading implements Grading {
-        private final AiServerHttp http;
+        private final AiServerHttp aiServerHttp;
 
-        public HttpGrading(AiServerHttp http) {
-            this.http = http;
+        public HttpGrading(AiServerHttp aiServerHttp) {
+            this.aiServerHttp = aiServerHttp;
         }
 
         public Grade grade(Call call, GradeRequest request) {
-            Grade grade = http.post("/internal/v1/eval-gradings", call, request, Grade.class);
+            Grade grade = aiServerHttp.post("/internal/v1/eval-gradings", call, request, Grade.class);
             if (grade.score() < 1 || grade.score() > 5 || grade.factJudgements() == null) {
                 throw new EvalAiException("AI_OUTPUT_INVALID", false, true, "채점 응답 형식");
             }
@@ -43,14 +43,14 @@ public final class EvalAiClientImpls {
      */
     @Component
     public static class HttpRecording implements Recording {
-        private final AiServerHttp http;
+        private final AiServerHttp aiServerHttp;
 
-        public HttpRecording(AiServerHttp http) {
-            this.http = http;
+        public HttpRecording(AiServerHttp aiServerHttp) {
+            this.aiServerHttp = aiServerHttp;
         }
 
         public Recorded record(Call call, RecordRequest request) {
-            Recorded recorded = http.post("/internal/v1/eval-records", call, request, Recorded.class);
+            Recorded recorded = aiServerHttp.post("/internal/v1/eval-records", call, request, Recorded.class);
             // 완료 상태에는 LangSmith 주소가 꼭 있어야 한다 (eval_runs_completed_url)
             if (recorded.url() == null || recorded.url().isBlank()) {
                 throw new EvalAiException("AI_OUTPUT_INVALID", false, true, "기록 응답에 주소 없음");

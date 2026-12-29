@@ -50,15 +50,15 @@ public class GoldenSetDto {
                        @JsonProperty("evidence_spans") JsonNode evidenceSpans,
                        OffsetDateTime updatedAt) {
 
-        public static Item of(GoldenQuestion q, ObjectMapper json) {
-            return new Item(q.id(), q.purpose(), q.question(), q.expectedAnswer(),
-                    tree(json, q.requiredFacts()), tree(json, q.optionalFacts()),
-                    tree(json, q.evidenceSpans()),
-                    q.updatedAt() == null ? null : q.updatedAt().withOffsetSameInstant(KST));
+        public static Item of(GoldenQuestion goldenQuestion, ObjectMapper objectMapper) {
+            return new Item(goldenQuestion.getId().toString(), goldenQuestion.getPurpose(), goldenQuestion.getQuestion(), goldenQuestion.getExpectedAnswer(),
+                    toJson(objectMapper, goldenQuestion.getRequiredFacts()), toJson(objectMapper, goldenQuestion.getOptionalFacts()),
+                    toJson(objectMapper, goldenQuestion.getEvidenceSpans()),
+                    goldenQuestion.getUpdatedAt() == null ? null : goldenQuestion.getUpdatedAt().withOffsetSameInstant(KST));
         }
 
-        private static JsonNode tree(ObjectMapper json, String raw) {
-            return raw == null ? null : json.readTree(raw);
+        private static JsonNode toJson(ObjectMapper objectMapper, String raw) {
+            return raw == null ? null : objectMapper.readTree(raw);
         }
     }
 }

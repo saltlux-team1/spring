@@ -1,6 +1,9 @@
 package com.nagalge.domain.evaluation.entity;
 
 import jakarta.persistence.*;
+import lombok.AccessLevel;
+import lombok.Getter;
+import lombok.NoArgsConstructor;
 import org.hibernate.annotations.JdbcTypeCode;
 import org.hibernate.type.SqlTypes;
 
@@ -9,8 +12,10 @@ import java.util.Arrays;
 import java.util.UUID;
 
 // 평가 실행 (TBL-024). 진행 중(running)인 실행은 동시에 하나만 있다 (eval_runs_one_running)
+@Getter
 @Entity
 @Table(name = "eval_runs")
+@NoArgsConstructor(access = AccessLevel.PROTECTED)
 public class EvalRun {
     @Id @GeneratedValue(strategy = GenerationType.IDENTITY)
     private Long id;
@@ -37,8 +42,6 @@ public class EvalRun {
     private OffsetDateTime startedAt;
     private OffsetDateTime finishedAt;
 
-    protected EvalRun() {}
-
     public EvalRun(long handoverId, String purpose, String searchMode, UUID requestKey, long startedBy,
                    OffsetDateTime now) {
         this.handoverId = handoverId;
@@ -49,20 +52,6 @@ public class EvalRun {
         this.startedBy = startedBy;
         this.startedAt = now;
     }
-
-    public Long rawId() { return id; }
-    public String id() { return id.toString(); }
-    public Long handoverId() { return handoverId; }
-    public String purpose() { return purpose; }
-    public String searchMode() { return searchMode; }
-    public String status() { return status; }
-    public String failureCode() { return failureCode; }
-    public String langsmithUrl() { return langsmithUrl; }
-    public OffsetDateTime startedAt() { return startedAt; }
-    public OffsetDateTime finishedAt() { return finishedAt; }
-    public UUID langsmithRecordId() { return langsmithRecordId; }
-    public UUID leaseToken() { return leaseToken; }
-    public boolean recordRetryPending() { return recordRetryPending; }
 
     /** JOB-10 이 실행권을 잡고 있는지 */
     public boolean heldBy(UUID lease) {
@@ -91,12 +80,12 @@ public class EvalRun {
         return status.equals("record_failed") && recordRetryPending && lease.equals(leaseToken);
     }
 
-    public void renew(OffsetDateTime until) {
+    public void extendLease(OffsetDateTime until) {
         leaseExpiresAt = until;
     }
 
     /** 외부(LangSmith) 기록 UUID 는 처음 한 번만 정하고 다시 기록할 때도 같은 값을 쓴다 */
-    public UUID recordId() {
+    public UUID assignRecordId() {
         if (langsmithRecordId == null) langsmithRecordId = UUID.randomUUID();
         return langsmithRecordId;
     }

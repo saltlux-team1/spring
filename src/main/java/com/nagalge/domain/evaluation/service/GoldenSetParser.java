@@ -31,16 +31,16 @@ public class GoldenSetParser {
     // 골든셋은 개발용 100 + 시험용 300 (DEC-032)
     public static final Map<String, Integer> REQUIRED_COUNTS = Map.of("dev", 100, "test", 300);
 
-    private final ObjectMapper json;
+    private final ObjectMapper objectMapper;
 
-    public GoldenSetParser(ObjectMapper json) {
-        this.json = json;
+    public GoldenSetParser(ObjectMapper objectMapper) {
+        this.objectMapper = objectMapper;
     }
 
     public List<Row> parse(byte[] file) {
         JsonNode root;
         try {
-            root = json.readTree(file);
+            root = objectMapper.readTree(file);
         } catch (JacksonException e) {
             throw invalid(List.of(new FieldErrorDetail("file", "invalid_format")), null);
         }
@@ -55,30 +55,30 @@ public class GoldenSetParser {
         Set<String> questions = new HashSet<>();
 
         for (int i = 0; i < root.size(); i++) {
-            int no = i + 1;
-            String at = "rows[" + no + "].";
+            int rowNumber = i + 1;
+            String path = "rows[" + rowNumber + "].";
             JsonNode item = root.get(i);
             if (!item.isObject()) {
-                errors.add(new FieldErrorDetail("rows[" + no + "]", "invalid_format"));
+                errors.add(new FieldErrorDetail("rows[" + rowNumber + "]", "invalid_format"));
                 continue;
             }
             int before = errors.size();
 
-            String purpose = text(item, "purpose", at, errors);
+            String purpose = readText(item, "purpose", path, errors);
             if (purpose != null && !REQUIRED_COUNTS.containsKey(purpose)) {
-                errors.add(new FieldErrorDetail(at + "purpose", "invalid_format"));
+                errors.add(new FieldErrorDetail(path + "purpose", "invalid_format"));
                 purpose = null;
             }
-            Content c = content(item, at, errors);
+            Content content = readContent(item, path, errors);
 
             if (purpose != null) counts.merge(purpose, 1, Integer::sum);
             // 용도가 달라도 같은 질문은 둘 수 없다. 나중에 나온 문항을 표시한다
-            if (c.question() != null && !questions.add(c.question())) {
-                rowErrors.add(new RowErrorDetail(no, "DUPLICATE_QUESTION"));
+            if (content.question() != null && !questions.add(content.question())) {
+                rowErrors.add(new RowErrorDetail(rowNumber, "DUPLICATE_QUESTION"));
             }
             if (errors.size() == before) {
-                rows.add(new Row(purpose, c.question(), c.expectedAnswer(), json.writeValueAsString(c.requiredFacts()),
-                        json.writeValueAsString(c.optionalFacts()), json.writeValueAsString(c.spans())));
+                rows.add(new Row(purpose, content.question(), content.expectedAnswer(), objectMapper.writeValueAsString(content.requiredFacts()),
+                        objectMapper.writeValueAsString(content.optionalFacts()), objectMapper.writeValueAsString(content.spans())));
             }
         }
 
@@ -98,27 +98,27 @@ public class GoldenSetParser {
     public Edit parseEdit(JsonNode body) {
         if (body == null || !body.isObject()) throw new BusinessException(VALIDATION_FAILED);
         List<FieldErrorDetail> errors = new ArrayList<>();
-        Content c = content(body, "", errors);
+        Content content = readContent(body, "", errors);
         // 파일(API-051)과 달리 부가 사실도 꼭 보내야 한다. 빠뜨린 요청이 기존 부가 사실을 지우지 않게 한다
         if (!body.hasNonNull("optionalFacts")) errors.add(new FieldErrorDetail("optionalFacts", "required"));
-        OffsetDateTime base = dateTime(body, "baseUpdatedAt", errors);
+        OffsetDateTime base = readDateTime(body, "baseUpdatedAt", errors);
         if (!errors.isEmpty()) throw new BusinessException(VALIDATION_FAILED, errors, null);
-        return new Edit(c.question(), c.expectedAnswer(), json.writeValueAsString(c.requiredFacts()),
-                json.writeValueAsString(c.optionalFacts()), json.writeValueAsString(c.spans()), base);
+        return new Edit(content.question(), content.expectedAnswer(), objectMapper.writeValueAsString(content.requiredFacts()),
+                objectMapper.writeValueAsString(content.optionalFacts()), objectMapper.writeValueAsString(content.spans()), base);
     }
 
     /** 용도를 뺀 문항 내용. 틀린 칸은 errors 에 적는다 */
     private record Content(String question, String expectedAnswer, ArrayNode requiredFacts,
                            ArrayNode optionalFacts, ArrayNode spans) {}
 
-    private Content content(JsonNode item, String at, List<FieldErrorDetail> errors) {
-        return new Content(text(item, "question", at, errors), text(item, "expectedAnswer", at, errors),
-                facts(item, "requiredFacts", true, at, errors), facts(item, "optionalFacts", false, at, errors),
-                spans(item, at, errors));
+    private Content readContent(JsonNode item, String path, List<FieldErrorDetail> errors) {
+        return new Content(readText(item, "question", path, errors), readText(item, "expectedAnswer", path, errors),
+                readFacts(item, "requiredFacts", true, path, errors), readFacts(item, "optionalFacts", false, path, errors),
+                readSpans(item, path, errors));
     }
 
-    private OffsetDateTime dateTime(JsonNode body, String field, List<FieldErrorDetail> errors) {
-        String value = text(body, field, "", errors);
+    private OffsetDateTime readDateTime(JsonNode body, String field, List<FieldErrorDetail> errors) {
+        String value = readText(body, field, "", errors);
         if (value == null) return null;
         try {
             return OffsetDateTime.parse(value);
@@ -129,45 +129,45 @@ public class GoldenSetParser {
     }
 
     /** 앞뒤 공백을 뺀 글자. 없거나 빈칸이거나 글자가 아니면 오류를 적고 null */
-    private String text(JsonNode item, String field, String at, List<FieldErrorDetail> errors) {
+    private String readText(JsonNode item, String field, String path, List<FieldErrorDetail> errors) {
         JsonNode node = item.get(field);
         if (node == null || node.isNull()) {
-            errors.add(new FieldErrorDetail(at + field, "required"));
+            errors.add(new FieldErrorDetail(path + field, "required"));
             return null;
         }
         if (!node.isString()) {
-            errors.add(new FieldErrorDetail(at + field, "invalid_format"));
+            errors.add(new FieldErrorDetail(path + field, "invalid_format"));
             return null;
         }
         String value = node.stringValue().strip();
         if (value.isEmpty()) {
-            errors.add(new FieldErrorDetail(at + field, "required"));
+            errors.add(new FieldErrorDetail(path + field, "required"));
             return null;
         }
         return value;
     }
 
     /** 빈칸 아닌 문자열 배열. 필수 사실은 1개 이상, 부가 사실은 없으면 [] */
-    private ArrayNode facts(JsonNode item, String field, boolean required, String at,
+    private ArrayNode readFacts(JsonNode item, String field, boolean required, String path,
                             List<FieldErrorDetail> errors) {
         JsonNode node = item.get(field);
         if (node == null || node.isNull()) {
-            if (required) errors.add(new FieldErrorDetail(at + field, "required"));
-            return json.createArrayNode();
+            if (required) errors.add(new FieldErrorDetail(path + field, "required"));
+            return objectMapper.createArrayNode();
         }
         if (!node.isArray()) {
-            errors.add(new FieldErrorDetail(at + field, "invalid_format"));
+            errors.add(new FieldErrorDetail(path + field, "invalid_format"));
             return null;
         }
         if (required && node.isEmpty()) {
-            errors.add(new FieldErrorDetail(at + field, "required"));
+            errors.add(new FieldErrorDetail(path + field, "required"));
             return null;
         }
-        ArrayNode result = json.createArrayNode();
+        ArrayNode result = objectMapper.createArrayNode();
         for (int i = 0; i < node.size(); i++) {
             JsonNode fact = node.get(i);
             if (!fact.isString() || fact.stringValue().isBlank()) {
-                errors.add(new FieldErrorDetail(at + field + "[" + i + "]", "invalid_format"));
+                errors.add(new FieldErrorDetail(path + field + "[" + i + "]", "invalid_format"));
                 continue;
             }
             result.add(fact.stringValue().strip());
@@ -176,51 +176,51 @@ public class GoldenSetParser {
     }
 
     /** 정답 구간 [{doc_id, start_char, end_char}]. 0 <= start_char < end_char */
-    private ArrayNode spans(JsonNode item, String at, List<FieldErrorDetail> errors) {
+    private ArrayNode readSpans(JsonNode item, String path, List<FieldErrorDetail> errors) {
         String field = "evidence_spans";
         JsonNode node = item.get(field);
         if (node == null || node.isNull()) {
-            errors.add(new FieldErrorDetail(at + field, "required"));
+            errors.add(new FieldErrorDetail(path + field, "required"));
             return null;
         }
         if (!node.isArray()) {
-            errors.add(new FieldErrorDetail(at + field, "invalid_format"));
+            errors.add(new FieldErrorDetail(path + field, "invalid_format"));
             return null;
         }
-        ArrayNode result = json.createArrayNode();
+        ArrayNode result = objectMapper.createArrayNode();
         for (int i = 0; i < node.size(); i++) {
-            String path = at + field + "[" + i + "]";
+            String spanPath = path + field + "[" + i + "]";
             JsonNode span = node.get(i);
             if (!span.isObject()) {
-                errors.add(new FieldErrorDetail(path, "invalid_format"));
+                errors.add(new FieldErrorDetail(spanPath, "invalid_format"));
                 continue;
             }
             JsonNode docId = span.get("doc_id");
-            boolean ok = true;
+            boolean valid = true;
             if (docId == null || docId.isNull() || (docId.isString() && docId.stringValue().isBlank())) {
-                errors.add(new FieldErrorDetail(path + ".doc_id", "required"));
-                ok = false;
+                errors.add(new FieldErrorDetail(spanPath + ".doc_id", "required"));
+                valid = false;
             } else if (!docId.isString()) {
-                errors.add(new FieldErrorDetail(path + ".doc_id", "invalid_format"));
-                ok = false;
+                errors.add(new FieldErrorDetail(spanPath + ".doc_id", "invalid_format"));
+                valid = false;
             }
-            Integer start = offset(span, "start_char", path, errors);
-            Integer end = offset(span, "end_char", path, errors);
+            Integer start = readOffset(span, "start_char", spanPath, errors);
+            Integer end = readOffset(span, "end_char", spanPath, errors);
             if (start != null && end != null && start >= end) {
-                errors.add(new FieldErrorDetail(path + ".end_char", "out_of_range"));
-                ok = false;
+                errors.add(new FieldErrorDetail(spanPath + ".end_char", "out_of_range"));
+                valid = false;
             }
-            if (ok && start != null && end != null) {
-                ObjectNode clean = result.addObject();
-                clean.put("doc_id", docId.stringValue().strip());
-                clean.put("start_char", start);
-                clean.put("end_char", end);
+            if (valid && start != null && end != null) {
+                ObjectNode saved = result.addObject();
+                saved.put("doc_id", docId.stringValue().strip());
+                saved.put("start_char", start);
+                saved.put("end_char", end);
             }
         }
         return result;
     }
 
-    private Integer offset(JsonNode span, String field, String path, List<FieldErrorDetail> errors) {
+    private Integer readOffset(JsonNode span, String field, String path, List<FieldErrorDetail> errors) {
         JsonNode node = span.get(field);
         if (node == null || node.isNull()) {
             errors.add(new FieldErrorDetail(path + "." + field, "required"));

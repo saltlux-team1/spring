@@ -3,6 +3,7 @@ package com.nagalge.domain.evaluation.service;
 import com.nagalge.domain.evaluation.dto.EvalAiDto.Span;
 
 import java.util.List;
+import java.util.Objects;
 
 /**
  * 근거 검색 지표 (검색 방식별). JOB-10 이 기록하고 API-058 이 같은 계산으로 보여 준다.
@@ -25,7 +26,7 @@ public final class RetrievalMetrics {
     }
 
     private static boolean hitsAny(Span found, List<Span> gold) {
-        return gold.stream().anyMatch(g -> hit(found, g));
+        return gold.stream().anyMatch(goldSpan -> hit(found, goldSpan));
     }
 
     /**
@@ -37,20 +38,20 @@ public final class RetrievalMetrics {
     public static Scores of(List<Span> ranked, List<Span> gold) {
         if (gold == null || gold.isEmpty()) return null;
         List<Span> top = ranked.subList(0, Math.min(K, ranked.size()));
-        long found = gold.stream().filter(g -> top.stream().anyMatch(t -> hit(t, g))).count();
-        long hits = top.stream().filter(t -> hitsAny(t, gold)).count();
-        double reciprocal = 0;
+        long found = gold.stream().filter(goldSpan -> top.stream().anyMatch(span -> hit(span, goldSpan))).count();
+        long hits = top.stream().filter(span -> hitsAny(span, gold)).count();
+        double reciprocalRank = 0;
         for (int i = 0; i < ranked.size(); i++) {
             if (hitsAny(ranked.get(i), gold)) {
-                reciprocal = 1.0 / (i + 1);
+                reciprocalRank = 1.0 / (i + 1);
                 break;
             }
         }
-        return new Scores((double) found / gold.size(), (double) hits / K, reciprocal);
+        return new Scores((double) found / gold.size(), (double) hits / K, reciprocalRank);
     }
 
     public static Summary average(List<Scores> scores) {
-        List<Scores> present = scores.stream().filter(s -> s != null).toList();
+        List<Scores> present = scores.stream().filter(Objects::nonNull).toList();
         if (present.isEmpty()) return new Summary(null, null, null, 0);
         return new Summary(
                 present.stream().mapToDouble(Scores::recall).average().orElseThrow(),

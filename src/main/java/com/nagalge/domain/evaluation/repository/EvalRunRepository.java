@@ -31,7 +31,7 @@ public interface EvalRunRepository extends JpaRepository<EvalRun, Long> {
     Long createEvaluationHandover();
 
     @Query(value = "select company_id from handovers where id = :handoverId", nativeQuery = true)
-    Long companyOf(long handoverId);
+    Long findCompanyId(long handoverId);
 
     // JOB-10: 실행권이 없거나 만료된 진행 중 실행 하나에 실행권을 건다. 다른 작업자가 잡고 있으면 건너뛴다
     @Query(value = """
@@ -41,7 +41,7 @@ public interface EvalRunRepository extends JpaRepository<EvalRun, Long> {
                         order by id limit 1 for update skip locked)
             returning id
             """, nativeQuery = true)
-    Long claim(UUID lease, OffsetDateTime now, OffsetDateTime until);
+    Long claimRun(UUID lease, OffsetDateTime now, OffsetDateTime until);
 
     // JOB-11: API-056 이 접수한 기록 실패 실행 중 실행권이 없거나 만료된 것 하나에 실행권을 건다
     @Query(value = """
