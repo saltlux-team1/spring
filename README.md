@@ -36,6 +36,8 @@ Flyway 이력이 없는 기존 DB를 유지하려면 먼저 백업하고 스키�
 
 자료 원본은 기본으로 서버 폴더에 저장한다. 배포할 때는 `NAGALGE_STORAGE_TYPE=s3`와 `NAGALGE_STORAGE_BUCKET`, `AWS_REGION`을 설정한다. AWS 키는 설정하지 않고 서버의 역할(IAM Role)에 그 버킷의 `s3:PutObject`, `s3:GetObject`, `s3:DeleteObject`, `s3:ListBucket` 권한을 준다.
 
+자료 처리가 완료되면 최신본 고르기(JOB-04) 작업이 등록된다. 실행하려면 `LATEST_PICK_ENABLED=true`를 설정한다. AI 서버와 Neo4j가 필요하고, 꺼져 있는 동안 등록된 작업은 켠 뒤에 처리한다.
+
 원본 삭제는 기본값이 꺼짐이다. 삭제가 필요한 환경에서는 그래프 저장까지 확인한 뒤 `MATERIAL_DELETE_ORIGINALS=true`를 설정한다.
 
 ## 패키지 구조
@@ -48,6 +50,7 @@ com.nagalge
 │   ├── handover        인수인계 건 관리
 │   ├── document        인수인계서 작성
 │   ├── knowledge       지식
+│   ├── latestitem      최신본
 │   ├── workflow        워크플로우 패키지
 │   ├── inquiry         인수 후 문의
 │   ├── evaluation      평가
