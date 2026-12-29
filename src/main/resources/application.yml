@@ -94,6 +94,9 @@ nagalge:
     due-interval: 30s        # 종료일이 된 건을 찾는 간격 (JOB-13). enabled와 상관없이 돈다
     lease: 5m                # 아래 응답 제한 시간보다 길게 둔다
     trace-read-timeout: 60s  # IAPI-011 응답 제한 시간
+  # 1년 지난 감사 기록과 지표 삭제 (JOB-14). 한국 시간 매일 04:00
+  retention:
+    cron: "0 0 4 * * *"
   # 글자 뽑기 도구. tools/kordoc에서 npm ci로 설치한다
   kordoc:
     node: ${NODE_COMMAND:node}
