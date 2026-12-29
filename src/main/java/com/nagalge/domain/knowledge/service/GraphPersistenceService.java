@@ -48,7 +48,7 @@ public class GraphPersistenceService {
         return saveDraft(request, response, material, false);
     }
 
-    SaveResult replaceMaterialDraft(GraphExtractionRequest request, GraphExtractionResponse response, MaterialSource material) {
+    public SaveResult replaceMaterialDraft(GraphExtractionRequest request, GraphExtractionResponse response, MaterialSource material) {
         return saveDraft(request, response, material, true);
     }
 
