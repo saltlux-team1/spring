@@ -1,6 +1,7 @@
 package com.nagalge.domain.material.service.chunk;
 
 import com.nagalge.domain.material.service.parser.ExtractedText.Segment;
+import org.junit.jupiter.api.DisplayName;
 import org.junit.jupiter.api.Test;
 
 import java.util.ArrayList;
@@ -12,6 +13,7 @@ class TextChunkerTest {
     private final TextChunker chunker = new TextChunker(200, 40);
 
     @Test
+    @DisplayName("짧은 글은 한 조각으로 묶고 위치 범위를 남긴다")
     void keepsShortTextTogetherWithLocationRange() {
         var chunks = chunker.split(List.of(new Segment("제목", "", "1쪽"), new Segment("본문이다.", "", "2쪽")));
         assertEquals(List.of(new TextChunker.Chunk(1, "제목\n본문이다.", "1쪽 ~ 2쪽", 0, 8)), chunks);
@@ -19,6 +21,7 @@ class TextChunkerTest {
     }
 
     @Test
+    @DisplayName("긴 글은 빠진 곳 없이 문장 끝에서 나눈다")
     void coversLongTextWithoutGapsAndCutsAtSentences() {
         String text = "거래처에 매달 단가표를 보내고 답을 받는다. ".repeat(60).strip();
         var chunks = chunker.split(List.of(new Segment(text, "", "1쪽")));
@@ -38,6 +41,7 @@ class TextChunkerTest {
     }
 
     @Test
+    @DisplayName("띄어쓰기가 없는 글도 글자가 깨지지 않게 나눈다")
     void textWithoutSpacesIsStillSplit() {
         String text = "가😀".repeat(500);
         var chunks = chunker.split(List.of(new Segment(text, "", "1쪽")));
@@ -46,6 +50,7 @@ class TextChunkerTest {
     }
 
     @Test
+    @DisplayName("표를 나누면 제목 줄을 다시 붙이고, 줄 중간은 자르지 않는다")
     void repeatsTableHeaderAndNeverCutsRows() {
         String header = "거래처 | 단가";
         var rows = new ArrayList<Segment>();
@@ -62,6 +67,7 @@ class TextChunkerTest {
     }
 
     @Test
+    @DisplayName("제목에서 나누고, 이어지는 조각에도 제목을 붙인다")
     void cutsAtHeadingsAndRepeatsThem() {
         String body = "주문은 조리 전에 취소할 수 있다. ".repeat(20).strip();
         var chunks = chunker.split(List.of(
@@ -78,6 +84,7 @@ class TextChunkerTest {
     }
 
     @Test
+    @DisplayName("쪽마다 되풀이되는 제목은 한 번만 남긴다")
     void keepsRepeatedPageHeadingOnce() {
         var segments = new ArrayList<Segment>();
         for (int i = 1; i <= 5; i++) {
@@ -92,6 +99,7 @@ class TextChunkerTest {
     }
 
     @Test
+    @DisplayName("큰 표는 한 줄을 한 조각으로 만든다")
     void makesOneChunkPerRowOfBigTable() {
         String header = "매장 | 색 | 재고";
         var segments = new ArrayList<Segment>();
