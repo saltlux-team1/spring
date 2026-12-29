@@ -1,6 +1,6 @@
-package com.nagalge.domain.material.service;
+package com.nagalge.domain.material.service.chunk;
 
-import com.nagalge.domain.material.service.ExtractedText.Segment;
+import com.nagalge.domain.material.service.parser.ExtractedText.Segment;
 import org.junit.jupiter.api.Test;
 
 import java.util.ArrayList;
