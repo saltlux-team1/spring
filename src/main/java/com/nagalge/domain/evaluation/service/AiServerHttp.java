@@ -29,7 +29,8 @@ import java.util.Set;
 public class AiServerHttp {
     // 문항을 바꿔도 같은 결과가 나는 오류 → 실행 전체 실패
     private static final Set<String> FATAL = Set.of(
-            "SERVICE_UNAUTHORIZED", "RUN_SCOPE_INVALID", "GRAPH_SCOPE_MISMATCH", "AI_PROVIDER_UNCONFIGURED");
+            "SERVICE_UNAUTHORIZED", "RUN_SCOPE_INVALID", "GRAPH_SCOPE_MISMATCH", "AI_PROVIDER_UNCONFIGURED",
+            "HANDOVER_UNAVAILABLE");
 
     private static final String RUN_SCOPE_HEADER = "X-Run-Scope";
     private static final String TRACE_ID_HEADER = "X-Trace-Id";
@@ -46,7 +47,11 @@ public class AiServerHttp {
             @Value("${nagalge.ai.read-timeout-ms:60000}") int readTimeoutMs,
             ObjectMapper objectMapper
     ) {
-        HttpClient httpClient = HttpClient.newBuilder().connectTimeout(Duration.ofMillis(connectTimeoutMs)).build();
+        // uvicorn 은 HTTP/2 전환 요청을 처리하지 못해 HTTP/1.1 로 고정한다
+        HttpClient httpClient = HttpClient.newBuilder()
+                .version(HttpClient.Version.HTTP_1_1)
+                .connectTimeout(Duration.ofMillis(connectTimeoutMs))
+                .build();
         JdkClientHttpRequestFactory requestFactory = new JdkClientHttpRequestFactory(httpClient);
         requestFactory.setReadTimeout(Duration.ofMillis(readTimeoutMs));
         this.restClient = RestClient.builder().baseUrl(baseUrl).requestFactory(requestFactory).build();
