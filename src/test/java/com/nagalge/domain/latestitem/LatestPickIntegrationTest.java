@@ -277,6 +277,43 @@ class LatestPickIntegrationTest {
         assertEquals(List.of(), items());
     }
 
+    // ---- 보완 질문 (JOB-07) ----
+
+    @Test
+    @DisplayName("작업본이 있고 다시 확정할 값이 없으면 보완 질문을 등록한다")
+    void enqueuesFollowupWhenNothingToReconfirm() {
+        addPaymentDay();
+        complete();
+        confirm("결제일", "매월 15일");
+        addWorkItem();
+
+        completeAgain();
+
+        assertEquals(1, count("jobs where handover_id = ? and kind = 'followup' and status = 'waiting'", handover));
+    }
+
+    @Test
+    @DisplayName("다시 확정할 값이 있으면 보완 질문을 등록하지 않는다")
+    void skipsFollowupUntilReconfirmed() {
+        addPaymentDay();
+        complete();
+        confirm("결제일", "매월 15일");
+        addWorkItem();
+
+        addFact("결제일", "매월 20일", "2026-12-20");
+        completeAgain();
+
+        assertEquals(0, count("jobs where handover_id = ? and kind = 'followup'", handover));
+    }
+
+    @Test
+    @DisplayName("작업본이 없으면 보완 질문을 등록하지 않는다")
+    void skipsFollowupBeforeFirstDraft() {
+        complete();
+
+        assertEquals(0, count("jobs where handover_id = ? and kind = 'followup'", handover));
+    }
+
     // ---- 실패와 중단 ----
 
     @Test
@@ -457,6 +494,17 @@ class LatestPickIntegrationTest {
                 """, company, handover, material, chunkCount++);
         facts.add(new DraftFact(UUID.randomUUID().toString(), Long.toString(material), "801", item, value, decidedOn,
                 Map.of(), List.of(new Source(Long.toString(chunk), "a.pdf", "1쪽", null, "material"))));
+    }
+
+    // AI 초안을 저장한 뒤의 빈 항목
+    private void addWorkItem() {
+        long question = insert("""
+                insert into handover_questions
+                    (company_id, handover_id, section_name, section_order, question_text, question_order, is_required)
+                values (?, ?, '업무', 1, '절차', 1, true) returning id
+                """, company, handover);
+        jdbc.update("insert into work_items (company_id, handover_id, question_id) values (?, ?, ?)",
+                company, handover, question);
     }
 
     // 자료를 지우면 조각과 그래프의 값이 함께 없어진다
