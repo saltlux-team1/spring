@@ -10,6 +10,7 @@ import com.nagalge.domain.account.entity.Member;
 import com.nagalge.domain.account.repository.*;
 import com.nagalge.domain.account.service.AccountService;
 import com.nagalge.domain.audit.repository.AuditRepository;
+import com.nagalge.domain.handover.service.CasePurge;
 import com.nagalge.domain.handover.service.HandoverService;
 import com.nagalge.domain.material.service.MaterialGraphExtractor;
 import com.nagalge.domain.material.service.MaterialProcessScheduler;
@@ -63,6 +64,7 @@ class MaterialProcessIntegrationTest {
     @Autowired CompanyRepository companies;
     @Autowired NotificationService notifications;
     @Autowired HandoverService cases;
+    @Autowired CasePurge purge;
     @Autowired MaterialProcessWorker worker;
     @Autowired MaterialProcessScheduler scheduler;
     @Autowired OriginalCleaner originals;
@@ -421,6 +423,13 @@ class MaterialProcessIntegrationTest {
         };
         runAll();
         assertEquals(1, SENT.size());
+        // 종료한 뒤 도착한 결과는 저장하지 않고 작업도 다시 하지 않는다
+        assertEquals(0, count("ai_calls where handover_id = ?", id));
+        assertEquals(0, count("chunks where handover_id = ? and embedding is not null", id));
+        assertEquals(1, count("jobs where handover_id = ? and kind = 'material_process' and status = 'stopped'", id));
+
+        // 남은 행과 원본은 삭제 작업(JOB-09)이 지운다
+        purge.purge(owner.company.id(), String.valueOf(id), "before_approval");
         for (String table : List.of("chunks", "jobs", "ai_calls", "handover_materials"))
             assertEquals(0, count(table + " where handover_id = ?", id), table);
         assertEquals(0, deletions(material));
