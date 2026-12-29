@@ -150,10 +150,11 @@ public class EvalRunDto {
             Map<String, Boolean> pendingByQuestion = new HashMap<>();
             Map<String, ModeTotals> totals = new HashMap<>();
             for (EvalResult result : results) {
-                pendingByQuestion.merge(result.getQuestion(), result.getResult().equals(EvalResult.PENDING), Boolean::logicalOr);
+                boolean pending = result.getResult().equals(EvalResult.PENDING);
+                pendingByQuestion.merge(result.getQuestion(), pending, Boolean::logicalOr);
                 totals.merge(result.getSearchMode(), ModeTotals.of(result), ModeTotals::plus);
             }
-            int done = (int) pendingByQuestion.values().stream().filter(pending -> !pending).count();
+            int done = (int) pendingByQuestion.values().stream().filter(anyPending -> !anyPending).count();
             return of(run, new Progress(done, pendingByQuestion.size()), totals);
         }
 
@@ -162,15 +163,23 @@ public class EvalRunDto {
             ModeTotals graph = totals.getOrDefault(EvalResult.GRAPH, ModeTotals.NONE);
             ModeTotals vector = totals.getOrDefault(EvalResult.VECTOR, ModeTotals.NONE);
             boolean compare = run.getSearchMode().equals(EvalRun.COMPARE);
-            return new Run(run.getId().toString(), run.getPurpose(), run.getSearchMode(), run.getStatus(),
-                    kst(run.getStartedAt()), kst(run.getFinishedAt()), progress,
+
+            return new Run(
+                    run.getId().toString(),
+                    run.getPurpose(),
+                    run.getSearchMode(),
+                    run.getStatus(),
+                    toKst(run.getStartedAt()),
+                    toKst(run.getFinishedAt()),
+                    progress,
                     new Accuracy(graph.accuracy(), compare ? vector.accuracy() : null),
                     (int) (graph.errors() + vector.errors()),
                     new Cost(graph.costUsd().doubleValue(), compare ? vector.costUsd().doubleValue() : null),
-                    run.getLangsmithUrl(), run.getFailureCode());
+                    run.getLangsmithUrl(),
+                    run.getFailureCode());
         }
 
-        private static OffsetDateTime kst(OffsetDateTime time) {
+        private static OffsetDateTime toKst(OffsetDateTime time) {
             return time == null ? null : time.withOffsetSameInstant(KST);
         }
     }

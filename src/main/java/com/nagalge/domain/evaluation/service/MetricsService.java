@@ -8,6 +8,7 @@ import lombok.RequiredArgsConstructor;
 import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Transactional;
 
+/** 운영 지표 (API-059) */
 @Service
 @Transactional
 @RequiredArgsConstructor

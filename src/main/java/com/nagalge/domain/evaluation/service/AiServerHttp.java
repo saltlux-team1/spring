@@ -44,7 +44,8 @@ public class AiServerHttp {
             @Value("${nagalge.internal.backend-service-token}") String serviceToken,
             @Value("${nagalge.ai.connect-timeout-ms:3000}") int connectTimeoutMs,
             @Value("${nagalge.ai.read-timeout-ms:60000}") int readTimeoutMs,
-            ObjectMapper objectMapper) {
+            ObjectMapper objectMapper
+    ) {
         HttpClient httpClient = HttpClient.newBuilder().connectTimeout(Duration.ofMillis(connectTimeoutMs)).build();
         JdkClientHttpRequestFactory requestFactory = new JdkClientHttpRequestFactory(httpClient);
         requestFactory.setReadTimeout(Duration.ofMillis(readTimeoutMs));
@@ -53,39 +54,47 @@ public class AiServerHttp {
         this.objectMapper = objectMapper;
     }
 
+    /** 실패하면 EvalAiException. 받은 본문이 비어 있어도 실패로 본다 */
     public <T> T post(String path, Call call, Object body, Class<T> type) {
         if (serviceToken == null || serviceToken.isBlank()) {
-            throw new EvalAiException("SERVICE_UNAUTHORIZED", true, false, "nagalge.internal.backend-service-token 없음");
+            throw new EvalAiException(
+                    "SERVICE_UNAUTHORIZED", true, false, "nagalge.internal.backend-service-token 없음");
         }
+
         T result;
         try {
-            result = restClient.post()
-                    .uri(path)
-                    .headers(headers -> {
-                        headers.setBearerAuth(serviceToken);
-                        headers.set(RUN_SCOPE_HEADER, call.runScope());
-                        headers.set(TRACE_ID_HEADER, call.traceId());
-                    })
-                    .contentType(MediaType.APPLICATION_JSON)
-                    .body(body)
-                    .retrieve()
-                    .onStatus(HttpStatusCode::isError, (request, response) -> {
-                        throw toException(response);
-                    })
-                    .body(type);
+            result = send(path, call, body, type);
         } catch (ResourceAccessException e) {
-            boolean timeout = e.getCause() instanceof HttpTimeoutException
-                    || e.getCause() instanceof SocketTimeoutException;
-            throw new EvalAiException(timeout ? "AI_TIMEOUT" : "AI_UNAVAILABLE", false, true,
-                    path + " " + e.getMessage());
-        } catch (EvalAiException e) {
-            throw e;
+            String code = isTimeout(e) ? "AI_TIMEOUT" : "AI_UNAVAILABLE";
+            throw new EvalAiException(code, false, true, path + " " + e.getMessage());
         } catch (RestClientException e) {
             // 성공 응답이지만 본문을 읽지 못함
             throw new EvalAiException(AI_OUTPUT_INVALID, false, true, path + " " + e.getMessage());
         }
         if (result == null) throw new EvalAiException(AI_OUTPUT_INVALID, false, true, path + " 빈 응답");
+
         return result;
+    }
+
+    private <T> T send(String path, Call call, Object body, Class<T> type) {
+        return restClient.post()
+                .uri(path)
+                .headers(headers -> {
+                    headers.setBearerAuth(serviceToken);
+                    headers.set(RUN_SCOPE_HEADER, call.runScope());
+                    headers.set(TRACE_ID_HEADER, call.traceId());
+                })
+                .contentType(MediaType.APPLICATION_JSON)
+                .body(body)
+                .retrieve()
+                .onStatus(HttpStatusCode::isError, (request, response) -> {
+                    throw toException(response);
+                })
+                .body(type);
+    }
+
+    private static boolean isTimeout(ResourceAccessException e) {
+        return e.getCause() instanceof HttpTimeoutException || e.getCause() instanceof SocketTimeoutException;
     }
 
     private EvalAiException toException(ClientHttpResponse response) throws IOException {
@@ -97,12 +106,14 @@ public class AiServerHttp {
             if (body != null && body.hasNonNull("businessCode")) code = body.get("businessCode").asString();
             if (body != null && body.hasNonNull("retryable")) retryable = body.get("retryable").asBoolean();
         } catch (RuntimeException ignored) {
-            // JSON 이 아닌 오류 본문
+            // JSON 이 아닌 오류 본문이면 HTTP 상태만으로 정한다
         }
+
         if (code == null) code = status == 404 ? "NOT_FOUND" : "INTERNAL";
         // 주소가 없으면 AI 서버에 아직 배포되지 않은 API 다
         boolean fatal = FATAL.contains(code) || status == 404;
-        return new EvalAiException(code, fatal, retryable != null ? retryable : status >= 500,
-                "HTTP " + status);
+        if (retryable == null) retryable = status >= 500;
+
+        return new EvalAiException(code, fatal, retryable, "HTTP " + status);
     }
 }

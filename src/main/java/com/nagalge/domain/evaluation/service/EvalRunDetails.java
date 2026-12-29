@@ -43,25 +43,41 @@ public class EvalRunDetails {
     }
 
     private static RetrievalScores toScores(List<ModeSummary> modes, String mode) {
-        return modes.stream().filter(summary -> summary.searchMode().equals(mode)).findFirst()
+        return modes.stream()
+                .filter(summary -> summary.searchMode().equals(mode))
+                .findFirst()
                 .map(summary -> new RetrievalScores(summary.recallAt5(), summary.precisionAt5(), summary.mrr()))
                 .orElse(null);
     }
 
     private Failure toFailure(EvalResult result) {
-        return new Failure(result.getSearchMode(), result.getQuestion(), result.getExpectedAnswer(), result.getAnswer(), result.getResult(),
-                EvalJson.readList(objectMapper, result.getRequiredFacts(), EvalJson.FACTS), EvalJson.readList(objectMapper, result.getOptionalFacts(), EvalJson.FACTS),
-                EvalJson.readList(objectMapper, result.getEvidenceSpans(), EvalJson.SPANS), EvalJson.readList(objectMapper, result.getEvidence(), EvalJson.SPANS),
-                result.getFactJudgements() == null ? null : toFactVerdicts(EvalJson.readList(objectMapper, result.getFactJudgements(), EvalJson.JUDGEMENTS)),
+        return new Failure(
+                result.getSearchMode(),
+                result.getQuestion(),
+                result.getExpectedAnswer(),
+                result.getAnswer(),
+                result.getResult(),
+                EvalJson.readList(objectMapper, result.getRequiredFacts(), EvalJson.FACTS),
+                EvalJson.readList(objectMapper, result.getOptionalFacts(), EvalJson.FACTS),
+                EvalJson.readList(objectMapper, result.getEvidenceSpans(), EvalJson.SPANS),
+                EvalJson.readList(objectMapper, result.getEvidence(), EvalJson.SPANS),
+                toFactVerdicts(result.getFactJudgements()),
                 result.getScore() == null ? null : result.getScore().intValue());
     }
 
-    private static FactVerdicts toFactVerdicts(List<FactJudgement> judgements) {
+    // 채점하지 못한 문항(판정 없음)은 null
+    private FactVerdicts toFactVerdicts(String factJudgements) {
+        if (factJudgements == null) return null;
+
+        List<FactJudgement> judgements = EvalJson.readList(objectMapper, factJudgements, EvalJson.JUDGEMENTS);
         return new FactVerdicts(listVerdicts(judgements, REQUIRED), listVerdicts(judgements, OPTIONAL));
     }
 
     // 채점(IAPI-009)이 사실 순서대로 판정을 주므로 저장된 순서를 그대로 쓴다
     private static List<String> listVerdicts(List<FactJudgement> judgements, String kind) {
-        return judgements.stream().filter(judgement -> judgement.kind().equals(kind)).map(FactJudgement::verdict).toList();
+        return judgements.stream()
+                .filter(judgement -> judgement.kind().equals(kind))
+                .map(FactJudgement::verdict)
+                .toList();
     }
 }

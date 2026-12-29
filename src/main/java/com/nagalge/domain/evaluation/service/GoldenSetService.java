@@ -22,6 +22,7 @@ import java.security.NoSuchAlgorithmException;
 import java.time.OffsetDateTime;
 import java.util.*;
 
+/** 골든셋 관리 (API-051~054) */
 @Service
 @Transactional
 public class GoldenSetService {
@@ -35,8 +36,12 @@ public class GoldenSetService {
     private final GoldenQuestionRepository goldenQuestionRepository;
     private final ObjectMapper objectMapper;
 
-    public GoldenSetService(Sessions sessions, GoldenSetParser goldenSetParser, GoldenQuestionRepository goldenQuestionRepository,
-                            ObjectMapper objectMapper) {
+    public GoldenSetService(
+            Sessions sessions,
+            GoldenSetParser goldenSetParser,
+            GoldenQuestionRepository goldenQuestionRepository,
+            ObjectMapper objectMapper
+    ) {
         this.sessions = sessions;
         this.goldenSetParser = goldenSetParser;
         this.goldenQuestionRepository = goldenQuestionRepository;
@@ -56,7 +61,10 @@ public class GoldenSetService {
         List<GoldenQuestion> found = purpose == null
                 ? goldenQuestionRepository.findAllByOrderByIdAsc()
                 : goldenQuestionRepository.findByPurposeOrderByIdAsc(purpose);
-        return new ListResponse(goldenQuestionRepository.countByPurpose(GoldenQuestion.DEV), goldenQuestionRepository.countByPurpose(GoldenQuestion.TEST),
+
+        return new ListResponse(
+                goldenQuestionRepository.countByPurpose(GoldenQuestion.DEV),
+                goldenQuestionRepository.countByPurpose(GoldenQuestion.TEST),
                 found.stream().map(goldenQuestion -> Item.of(goldenQuestion, objectMapper)).toList());
     }
 
@@ -77,8 +85,14 @@ public class GoldenSetService {
         goldenQuestionRepository.deleteAllInBatch();
         OffsetDateTime now = sessions.now();
         goldenQuestionRepository.saveAll(rows.stream()
-                .map(row -> new GoldenQuestion(row.purpose(), row.question(), row.expectedAnswer(),
-                        row.requiredFacts(), row.optionalFacts(), row.evidenceSpans(), now))
+                .map(row -> new GoldenQuestion(
+                        row.purpose(),
+                        row.question(),
+                        row.expectedAnswer(),
+                        row.requiredFacts(),
+                        row.optionalFacts(),
+                        row.evidenceSpans(),
+                        now))
                 .toList());
         int devCount = (int) rows.stream().filter(row -> row.purpose().equals(GoldenQuestion.DEV)).count();
         return new UploadResponse(devCount, rows.size() - devCount);
@@ -91,15 +105,22 @@ public class GoldenSetService {
         Edit edit = goldenSetParser.parseEdit(body);
         // 행만 잠그면 전체 교체와 교착이 생기고, 같은 질문을 동시에 저장하는 것도 막지 못한다
         goldenQuestionRepository.lockForReplace();
-        GoldenQuestion goldenQuestion = goldenQuestionRepository.findById(id).orElseThrow(() -> new BusinessException(NOT_FOUND));
+        GoldenQuestion goldenQuestion = goldenQuestionRepository.findById(id)
+                .orElseThrow(() -> new BusinessException(NOT_FOUND));
         if (!goldenQuestion.getUpdatedAt().toInstant().equals(edit.baseUpdatedAt().toInstant())) {
             throw new BusinessException(STALE_VERSION);
         }
         if (goldenQuestionRepository.existsByQuestionAndIdNot(edit.question(), id)) {
             throw new BusinessException(DUPLICATE_QUESTION);
         }
-        goldenQuestion.update(edit.question(), edit.expectedAnswer(), edit.requiredFacts(), edit.optionalFacts(),
-                edit.evidenceSpans(), sessions.now());
+        goldenQuestion.update(
+                edit.question(),
+                edit.expectedAnswer(),
+                edit.requiredFacts(),
+                edit.optionalFacts(),
+                edit.evidenceSpans(),
+                sessions.now());
+
         return new EditResponse(Item.of(goldenQuestion, objectMapper));
     }
 

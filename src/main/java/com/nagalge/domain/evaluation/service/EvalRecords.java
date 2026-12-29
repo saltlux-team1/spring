@@ -7,7 +7,6 @@ import org.springframework.stereotype.Component;
 import tools.jackson.databind.ObjectMapper;
 
 import java.math.BigDecimal;
-import java.util.ArrayList;
 import java.util.List;
 import java.util.OptionalDouble;
 import java.util.UUID;
@@ -26,33 +25,63 @@ public class EvalRecords {
     }
 
     public RecordRequest toRequest(Scope scope, EvalRun run, UUID recordId, List<EvalResult> rows) {
-        return new RecordRequest(scope, run.getId().toString(), recordId, run.getPurpose(), run.getSearchMode(), run.getStartedAt(),
-                toModeSummaries(run, rows), rows.stream().map(this::toRecordItem).toList());
+        return new RecordRequest(
+                scope,
+                run.getId().toString(),
+                recordId,
+                run.getPurpose(),
+                run.getSearchMode(),
+                run.getStartedAt(),
+                toModeSummaries(run, rows),
+                rows.stream().map(this::toRecordItem).toList());
     }
 
-    /** 검색 방식별 집계. 정확도 = 채점한 문항 점수 평균 ÷ 5, 검색 지표는 채점한 문항만으로 */
+    /** 검색 방식별 집계 */
     List<ModeSummary> toModeSummaries(EvalRun run, List<EvalResult> rows) {
-        List<String> modes = EvalRun.toResultModes(run.getSearchMode());
-        List<ModeSummary> summaries = new ArrayList<>();
-        for (String mode : modes) {
-            List<EvalResult> modeRows = rows.stream().filter(result -> result.getSearchMode().equals(mode)).toList();
-            List<EvalResult> graded = modeRows.stream().filter(result -> result.getResult().equals(EvalResult.GRADED)).toList();
-            OptionalDouble averageScore = graded.stream().mapToInt(result -> result.getScore().intValue()).average();
-            RetrievalMetrics.Summary metrics = RetrievalMetrics.average(graded.stream()
-                    .map(result -> RetrievalMetrics.of(EvalJson.readList(objectMapper, result.getEvidence(), EvalJson.SPANS),
-                            EvalJson.readList(objectMapper, result.getEvidenceSpans(), EvalJson.SPANS)))
-                    .toList());
-            summaries.add(new ModeSummary(mode, averageScore.isPresent() ? averageScore.getAsDouble() / EvalResult.FULL_SCORE : null,
-                    metrics.recallAt5(), metrics.precisionAt5(), metrics.mrr(), graded.size(),
-                    (int) modeRows.stream().filter(result -> result.getResult().equals(EvalResult.ERROR)).count(),
-                    modeRows.stream().map(EvalResult::getCostUsd).reduce(BigDecimal.ZERO, BigDecimal::add)));
-        }
-        return summaries;
+        return EvalRun.toResultModes(run.getSearchMode()).stream()
+                .map(mode -> toModeSummary(mode, rows.stream()
+                        .filter(result -> result.getSearchMode().equals(mode))
+                        .toList()))
+                .toList();
+    }
+
+    /** 정확도 = 채점한 문항 점수 평균 ÷ 5, 검색 지표는 채점한 문항만으로 낸다 */
+    private ModeSummary toModeSummary(String mode, List<EvalResult> modeRows) {
+        List<EvalResult> graded = modeRows.stream()
+                .filter(result -> result.getResult().equals(EvalResult.GRADED))
+                .toList();
+        long errorCount = modeRows.stream().filter(result -> result.getResult().equals(EvalResult.ERROR)).count();
+        OptionalDouble averageScore = graded.stream().mapToInt(EvalResult::getScore).average();
+        RetrievalMetrics.Summary metrics = RetrievalMetrics.average(graded.stream().map(this::toScores).toList());
+
+        return new ModeSummary(
+                mode,
+                averageScore.isPresent() ? averageScore.getAsDouble() / EvalResult.FULL_SCORE : null,
+                metrics.recallAt5(),
+                metrics.precisionAt5(),
+                metrics.mrr(),
+                graded.size(),
+                (int) errorCount,
+                modeRows.stream().map(EvalResult::getCostUsd).reduce(BigDecimal.ZERO, BigDecimal::add));
+    }
+
+    private RetrievalMetrics.Scores toScores(EvalResult result) {
+        return RetrievalMetrics.of(
+                EvalJson.readList(objectMapper, result.getEvidence(), EvalJson.SPANS),
+                EvalJson.readList(objectMapper, result.getEvidenceSpans(), EvalJson.SPANS));
     }
 
     private RecordItem toRecordItem(EvalResult result) {
-        return new RecordItem(result.getId().toString(), result.getSearchMode(), result.getQuestion(), result.getExpectedAnswer(), result.getAnswer(), result.getResult(),
-                result.getScore() == null ? null : result.getScore().intValue(), EvalJson.readList(objectMapper, result.getFactJudgements(), EvalJson.JUDGEMENTS),
-                EvalJson.readList(objectMapper, result.getEvidenceSpans(), EvalJson.SPANS), EvalJson.readList(objectMapper, result.getEvidence(), EvalJson.SPANS));
+        return new RecordItem(
+                result.getId().toString(),
+                result.getSearchMode(),
+                result.getQuestion(),
+                result.getExpectedAnswer(),
+                result.getAnswer(),
+                result.getResult(),
+                result.getScore() == null ? null : result.getScore().intValue(),
+                EvalJson.readList(objectMapper, result.getFactJudgements(), EvalJson.JUDGEMENTS),
+                EvalJson.readList(objectMapper, result.getEvidenceSpans(), EvalJson.SPANS),
+                EvalJson.readList(objectMapper, result.getEvidence(), EvalJson.SPANS));
     }
 }

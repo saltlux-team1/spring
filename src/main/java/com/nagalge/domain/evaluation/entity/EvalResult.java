@@ -9,8 +9,10 @@ import org.hibernate.type.SqlTypes;
 
 import java.math.BigDecimal;
 
-// 평가 결과 (TBL-025). 실행·검색 방식·고정 문항마다 한 행.
-// 질문·기대 답·사실·정답 구간은 실행 시작 때 골든셋에서 복사해 고정한다
+/**
+ * 평가 결과 (TBL-025). 실행·검색 방식·고정 문항마다 한 행.
+ * 질문·기대 답·사실·정답 구간은 실행 시작 때 골든셋에서 복사해 고정한다
+ */
 @Getter
 @Entity
 @Table(name = "eval_results")
@@ -35,7 +37,6 @@ public class EvalResult {
     // 결과를 저장할 때 지워진 문항 번호를 다시 쓰지 않게 update 에서 뺀다
     @Column(updatable = false)
     private Long goldenQuestionId;
-    // graph / vector
     private String searchMode;
     private String question;
     private String expectedAnswer;
@@ -45,7 +46,7 @@ public class EvalResult {
     private String answer;
     // 검색한 조각 위치를 순위순으로 [{"doc_id", "start_char", "end_char"}, ...]
     @JdbcTypeCode(SqlTypes.JSON) private String evidence;
-    // pending → graded / error (correct·wrong 은 스키마에만 있음)
+    // pending → graded / error
     private String result;
     @JdbcTypeCode(SqlTypes.JSON) private String factJudgements;
     private Short score;

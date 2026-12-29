@@ -84,10 +84,17 @@ public class GoldenSetDto {
     ) {
 
         public static Item of(GoldenQuestion goldenQuestion, ObjectMapper objectMapper) {
-            return new Item(goldenQuestion.getId().toString(), goldenQuestion.getPurpose(), goldenQuestion.getQuestion(), goldenQuestion.getExpectedAnswer(),
-                    toJson(objectMapper, goldenQuestion.getRequiredFacts()), toJson(objectMapper, goldenQuestion.getOptionalFacts()),
+            OffsetDateTime updatedAt = goldenQuestion.getUpdatedAt();
+
+            return new Item(
+                    goldenQuestion.getId().toString(),
+                    goldenQuestion.getPurpose(),
+                    goldenQuestion.getQuestion(),
+                    goldenQuestion.getExpectedAnswer(),
+                    toJson(objectMapper, goldenQuestion.getRequiredFacts()),
+                    toJson(objectMapper, goldenQuestion.getOptionalFacts()),
                     toJson(objectMapper, goldenQuestion.getEvidenceSpans()),
-                    goldenQuestion.getUpdatedAt() == null ? null : goldenQuestion.getUpdatedAt().withOffsetSameInstant(KST));
+                    updatedAt == null ? null : updatedAt.withOffsetSameInstant(KST));
         }
 
         private static JsonNode toJson(ObjectMapper objectMapper, String raw) {

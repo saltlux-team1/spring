@@ -12,7 +12,7 @@ import java.util.Arrays;
 import java.util.List;
 import java.util.UUID;
 
-// 평가 실행 (TBL-024). 진행 중(running)인 실행은 동시에 하나만 있다 (eval_runs_one_running)
+/** 평가 실행 (TBL-024). 진행 중(running)인 실행은 동시에 하나만 있다 (eval_runs_one_running) */
 @Getter
 @Entity
 @Table(name = "eval_runs")
@@ -33,7 +33,6 @@ public class EvalRun {
     // 평가 전용 건 (handovers.is_evaluation)
     private Long handoverId;
     private String purpose;
-    // graph / compare
     private String searchMode;
     // running → completed / failed / record_failed
     private String status;

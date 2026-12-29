@@ -1,6 +1,7 @@
 package com.nagalge.domain.evaluation.service;
 
 import com.nagalge.domain.evaluation.dto.EvalAiDto.*;
+import com.nagalge.domain.evaluation.entity.EvalRun;
 import com.nagalge.domain.evaluation.service.EvalAiClients.Recording;
 import com.nagalge.domain.evaluation.service.EvalRunStore.Claim;
 import com.nagalge.domain.evaluation.service.EvalRunStore.LeaseLost;
@@ -34,10 +35,14 @@ public class EvalRecordRetryJob {
     private final int attempts;
     private final long retryWaitMs;
 
-    public EvalRecordRetryJob(EvalRunStore evalRunStore, Recording recording, EvalRecords evalRecords,
-                              @Value("${nagalge.eval.lease-seconds:300}") long leaseSeconds,
-                              @Value("${nagalge.eval.record-attempts:2}") int attempts,
-                              @Value("${nagalge.eval.record-retry-wait-ms:1000}") long retryWaitMs) {
+    public EvalRecordRetryJob(
+            EvalRunStore evalRunStore,
+            Recording recording,
+            EvalRecords evalRecords,
+            @Value("${nagalge.eval.lease-seconds:300}") long leaseSeconds,
+            @Value("${nagalge.eval.record-attempts:2}") int attempts,
+            @Value("${nagalge.eval.record-retry-wait-ms:1000}") long retryWaitMs
+    ) {
         this.evalRunStore = evalRunStore;
         this.recording = recording;
         this.evalRecords = evalRecords;
@@ -76,20 +81,29 @@ public class EvalRecordRetryJob {
     private void retry(Claim claim) {
         Scope scope = new Scope(Long.toString(claim.companyId()), Long.toString(claim.handoverId()));
         UUID recordId = evalRunStore.retryRecordId(claim, lease);
-        RecordRequest request = evalRecords.toRequest(scope, evalRunStore.getRun(claim.runId()), recordId, evalRunStore.listResults(claim.runId()));
+        EvalRun run = evalRunStore.getRun(claim.runId());
+        RecordRequest request = evalRecords.toRequest(scope, run, recordId, evalRunStore.listResults(claim.runId()));
+
+        try {
+            Recorded recorded = recordWithRetry(claim, request);
+            evalRunStore.recordRetried(claim, lease, recorded.url());
+            log.info("평가 실행 {} LangSmith 기록 재시도 성공", claim.runId());
+        } catch (EvalAiException e) {
+            evalRunStore.recordRetryFailed(claim, lease, e.code());
+        }
+    }
+
+    /** IAPI-010 을 총 attempts 번까지 부른다. 다시 해도 안 되는 오류면 바로 던진다 */
+    private Recorded recordWithRetry(Claim claim, RecordRequest request) {
         for (int attempt = 1; ; attempt++) {
-            Call call = new Call(scope, EvalRunJob.runScope(claim), UUID.randomUUID().toString());
+            Call call = new Call(request.scope(), EvalRunJob.runScope(claim), UUID.randomUUID().toString());
             try {
-                Recorded recorded = recording.record(call, request);
-                evalRunStore.recordRetried(claim, lease, recorded.url());
-                log.info("평가 실행 {} LangSmith 기록 재시도 성공", claim.runId());
-                return;
+                return recording.record(call, request);
             } catch (EvalAiException e) {
                 if (e.fatal() || !e.retryable() || attempt >= attempts) {
                     log.error("평가 실행 {} LangSmith 기록 재시도 실패 ({}회): {}", claim.runId(), attempt,
                             e.getMessage());
-                    evalRunStore.recordRetryFailed(claim, lease, e.code());
-                    return;
+                    throw e;
                 }
                 log.warn("평가 실행 {} LangSmith 기록 재시도 {}/{} 실패: {}", claim.runId(), attempt, attempts,
                         e.getMessage());

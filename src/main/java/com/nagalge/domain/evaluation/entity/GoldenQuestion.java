@@ -9,7 +9,7 @@ import org.hibernate.type.SqlTypes;
 
 import java.time.OffsetDateTime;
 
-// 골든셋 문항 (TBL-023). 사실·정답 구간은 jsonb 원문을 그대로 담는다
+/** 골든셋 문항 (TBL-023). 사실·정답 구간은 jsonb 원문을 그대로 담는다 */
 @Getter
 @Entity
 @Table(name = "golden_questions")

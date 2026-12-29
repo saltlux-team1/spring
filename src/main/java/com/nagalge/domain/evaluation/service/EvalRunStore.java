@@ -30,8 +30,12 @@ public class EvalRunStore {
     private final EvalResultRepository evalResultRepository;
     private final EvalAiCallRepository evalAiCallRepository;
 
-    public EvalRunStore(Sessions sessions, EvalRunRepository evalRunRepository, EvalResultRepository evalResultRepository,
-                        EvalAiCallRepository evalAiCallRepository) {
+    public EvalRunStore(
+            Sessions sessions,
+            EvalRunRepository evalRunRepository,
+            EvalResultRepository evalResultRepository,
+            EvalAiCallRepository evalAiCallRepository
+    ) {
         this.sessions = sessions;
         this.evalRunRepository = evalRunRepository;
         this.evalResultRepository = evalResultRepository;
@@ -89,8 +93,16 @@ public class EvalRunStore {
         return evalResultRepository.findFirstByRunIdAndResultOrderByIdAsc(claim.runId(), EvalResult.PENDING);
     }
 
-    public void saveGraded(Claim claim, Duration leaseTime, long resultId, String answer, String evidence,
-                           String factJudgements, int score, List<AiCall> calls) {
+    public void saveGraded(
+            Claim claim,
+            Duration leaseTime,
+            long resultId,
+            String answer,
+            String evidence,
+            String factJudgements,
+            int score,
+            List<AiCall> calls
+    ) {
         lockHeldRun(claim, leaseTime);
         EvalResult result = evalResultRepository.findById(resultId).orElseThrow();
         if (!result.isPending()) return;
@@ -98,8 +110,14 @@ public class EvalRunStore {
         evalAiCallRepository.saveAll(claim.companyId(), claim.handoverId(), calls);
     }
 
-    public void saveError(Claim claim, Duration leaseTime, long resultId, String answer, String evidence,
-                          List<AiCall> calls) {
+    public void saveError(
+            Claim claim,
+            Duration leaseTime,
+            long resultId,
+            String answer,
+            String evidence,
+            List<AiCall> calls
+    ) {
         lockHeldRun(claim, leaseTime);
         EvalResult result = evalResultRepository.findById(resultId).orElseThrow();
         if (!result.isPending()) return;
