@@ -17,29 +17,30 @@ import org.springframework.transaction.annotation.Transactional;
 import java.time.OffsetDateTime;
 import java.util.*;
 
+/** 웹 알림을 보여 주고 (API-050, 067) 알림 메일을 접수하고 보낸다 (JOB-12) */
 @Service
 @Transactional
 public class NotificationService {
     private final Sessions sessions;
-    private final NotificationRepository notices;
-    private final ObjectProvider<CaseAccess> access;
-    private final ObjectProvider<MailSender> sender;
-    private final InvitationRepository invitations;
-    private final InviteTokens tokens;
+    private final NotificationRepository notificationRepository;
+    private final ObjectProvider<CaseAccess> caseAccessProvider;
+    private final ObjectProvider<MailSender> mailSenderProvider;
+    private final InvitationRepository invitationRepository;
+    private final InviteTokens inviteTokens;
 
     public NotificationService(
             Sessions sessions,
-            NotificationRepository notices,
-            ObjectProvider<CaseAccess> access,
-            ObjectProvider<MailSender> sender,
-            InvitationRepository invitations,
-            InviteTokens tokens) {
-        this.invitations = invitations;
-        this.tokens = tokens;
+            NotificationRepository notificationRepository,
+            ObjectProvider<CaseAccess> caseAccessProvider,
+            ObjectProvider<MailSender> mailSenderProvider,
+            InvitationRepository invitationRepository,
+            InviteTokens inviteTokens) {
+        this.invitationRepository = invitationRepository;
+        this.inviteTokens = inviteTokens;
         this.sessions = sessions;
-        this.notices = notices;
-        this.access = access;
-        this.sender = sender;
+        this.notificationRepository = notificationRepository;
+        this.caseAccessProvider = caseAccessProvider;
+        this.mailSenderProvider = mailSenderProvider;
     }
 
     public void enqueue(
@@ -54,37 +55,43 @@ public class NotificationService {
             OffsetDateTime due) {
         email = email.toLowerCase(Locale.ROOT);
         String key = event + ":" + kind + ":" + email;
-        notices.enqueue(companyId, key, member == null ? null : member.id(), email, kind, caseId,
+        notificationRepository.enqueue(companyId, key, member == null ? null : member.id(), email, kind, caseId,
                 invitationId, when, due);
     }
 
     public void cancel(String id, boolean remindersOnly) {
-        notices.cancel(id, remindersOnly, sessions.now());
+        notificationRepository.cancel(id, remindersOnly, sessions.now());
     }
 
     public void revokeInvite(String invitation) {
-        notices.deleteByInvitationId(invitation);
+        notificationRepository.deleteByInvitationId(invitation);
     }
 
-    private boolean visible(Notification n, Member m) {
-        return !m.ended() && m.id().equals(n.memberId) && !n.sendAt.isAfter(sessions.now());
+    private boolean isVisible(Notification notification, Member member) {
+        return !member.ended()
+                && member.id().equals(notification.memberId)
+                && !notification.sendAt.isAfter(sessions.now());
     }
 
-    public List<View> list(String token) {
-        Member m = sessions.current(token);
-        return notices.findByMemberIdAndSendAtLessThanEqualOrderBySendAtDesc(m.id(), sessions.now()).stream()
-                .filter(n -> visible(n, m))
-                .map(n -> n.view(n.caseId != null && access.getObject().canSee(m, n.caseId)))
+    /** API-050 내 웹 알림 조회 */
+    public List<View> list(String memberId) {
+        Member member = sessions.current(memberId);
+        return notificationRepository
+                .findByMemberIdAndSendAtLessThanEqualOrderBySendAtDesc(member.id(), sessions.now()).stream()
+                .filter(notification -> isVisible(notification, member))
+                .map(notification -> notification.view(notification.caseId != null
+                        && caseAccessProvider.getObject().canSee(member, notification.caseId)))
                 .toList();
     }
 
-    public void read(String token, String id) {
-        Member m = sessions.current(token);
-        Notification n =
-                notices.findById(Sessions.parseId(id))
-                        .filter(x -> visible(x, m))
+    /** API-067 알림 읽음 표시 */
+    public void markRead(String memberId, String id) {
+        Member member = sessions.current(memberId);
+        Notification notification =
+                notificationRepository.findById(Sessions.parseId(id))
+                        .filter(found -> isVisible(found, member))
                         .orElseThrow(() -> new BusinessException(com.nagalge.global.exception.ErrorCode.NOT_FOUND));
-        if (n.readAt == null) n.readAt = sessions.now();
+        if (notification.readAt == null) notification.readAt = sessions.now();
     }
 
     // 초대 메일은 저장하지 않은 링크 토큰을 초대 번호와 보낸 시각으로 다시 만든다
@@ -92,21 +99,23 @@ public class NotificationService {
         Mail mail = n.mail();
         if (!n.kind.equals("invitation")) return mail;
         var invitation =
-                n.invitationId == null ? null : invitations.findById(Long.valueOf(n.invitationId)).orElse(null);
+                n.invitationId == null
+                        ? null
+                        : invitationRepository.findById(Long.valueOf(n.invitationId)).orElse(null);
         if (invitation == null) return null;
-        return mail.withContent(invitation.company.name() + "\n/invitations/" + tokens.token(invitation));
+        return mail.withContent(invitation.company.name() + "\n/invitations/" + inviteTokens.token(invitation));
     }
 
     @Scheduled(fixedDelayString = "${nagalge.delivery.interval:5000}", initialDelayString = "${nagalge.delivery.interval:5000}")
     public void deliver() {
-        notices.deleteByKindAndSendAtLessThanEqual("invitation", sessions.now().minusHours(24));
-        MailSender gateway = sender.getIfAvailable();
+        notificationRepository.deleteByKindAndSendAtLessThanEqual("invitation", sessions.now().minusHours(24));
+        MailSender gateway = mailSenderProvider.getIfAvailable();
         if (gateway == null) return;
-        for (var n : notices.claim(sessions.now())) {
+        for (var n : notificationRepository.claim(sessions.now())) {
             Mail mail = mail(n);
             if (mail == null) {
                 // 초대가 지워져 링크를 만들 수 없음
-                notices.delete(n);
+                notificationRepository.delete(n);
                 continue;
             }
             n.attempts++;
@@ -120,7 +129,7 @@ public class NotificationService {
                 LoggerFactory.getLogger(getClass()).warn("메일 발송 최종 실패 id={}", n.id());
             }
             n.finish(sent);
-            if (n.kind.equals("closed")) notices.delete(n);
+            if (n.kind.equals("closed")) notificationRepository.delete(n);
         }
     }
 }

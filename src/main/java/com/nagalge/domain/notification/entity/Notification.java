@@ -9,6 +9,11 @@ import jakarta.persistence.*;
 @Entity
 @Table(name = "notifications")
 public class Notification {
+    // mail_status 값
+    private static final String SCHEDULED = "scheduled";    // 예정
+    private static final String SENT = "sent";              // 보냄
+    private static final String FAILED = "failed";          // 실패
+
     @Id @GeneratedValue(strategy = GenerationType.IDENTITY)
     private Long id;
 
@@ -39,15 +44,14 @@ public class Notification {
     public OffsetDateTime readAt;
     @Column(name = "next_mail_at") public OffsetDateTime nextAttempt;
     @Column(name = "mail_attempts") public int attempts;
-    // scheduled(예정), sent(보냄), failed(실패)
     private String mailStatus;
 
     // 보낼 메일. 초대 메일은 링크가 들어가도록 서비스에서 본문을 바꾼다
     public Mail mail() {
-        return "scheduled".equals(mailStatus) ? new Mail(email, kind, text(), id()) : null;
+        return SCHEDULED.equals(mailStatus) ? new Mail(email, kind, toText(), id()) : null;
     }
 
-    private String text() {
+    private String toText() {
         return switch (kind) {
             case "approval_request" -> "승인 요청이 도착했습니다.";
             case "rejection" -> "인수인계서가 반려됐습니다.";
@@ -63,7 +67,7 @@ public class Notification {
     }
 
     public void finish(boolean sent) {
-        mailStatus = sent ? "sent" : "failed";
+        mailStatus = sent ? SENT : FAILED;
         nextAttempt = null;
     }
 
