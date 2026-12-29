@@ -55,21 +55,27 @@ public class SecurityConfig {
         return new HttpSessionSecurityContextRepository();
     }
 
-    // AI server -> Spring server
+    // AI 서버 -> Spring 내부 호출. 화면용 체인보다 먼저 검사한다
     @Bean
     @Order(1)
-    SecurityFilterChain internalFilterChain(HttpSecurity http, AuthenticationEntryPoint entryPoint,
-                                            AccessDeniedHandler denied, RunScopes runScopes,
-                                            @Value("${nagalge.internal.ai-service-token:}") String aiServiceToken) throws Exception {
+    SecurityFilterChain internalFilterChain(
+            HttpSecurity http,
+            AuthenticationEntryPoint authenticationEntryPoint,
+            AccessDeniedHandler accessDeniedHandler,
+            RunScopes runScopes,
+            @Value("${nagalge.internal.ai-service-token:}") String aiServiceToken
+    ) throws Exception {
 
         return http.securityMatcher("/internal/**")
                 .csrf(csrf -> csrf.disable())
-                .sessionManagement(s -> s.sessionCreationPolicy(SessionCreationPolicy.STATELESS))
+                .sessionManagement(session -> session.sessionCreationPolicy(SessionCreationPolicy.STATELESS))
                 .requestCache(cache -> cache.disable())
                 .logout(logout -> logout.disable())
                 .addFilterBefore(new InternalServiceTokenFilter(aiServiceToken, runScopes),
                         UsernamePasswordAuthenticationFilter.class)
-                .exceptionHandling(e -> e.authenticationEntryPoint(entryPoint).accessDeniedHandler(denied))
+                .exceptionHandling(errors -> errors
+                        .authenticationEntryPoint(authenticationEntryPoint)
+                        .accessDeniedHandler(accessDeniedHandler))
                 .authorizeHttpRequests(auth -> auth.anyRequest().hasAuthority("ai_service"))
                 .build();
     }

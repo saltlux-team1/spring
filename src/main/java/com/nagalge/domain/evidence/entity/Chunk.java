@@ -1,4 +1,4 @@
-package com.nagalge.domain.knowledge.entity;
+package com.nagalge.domain.evidence.entity;
 
 import jakarta.persistence.*;
 import lombok.AccessLevel;
@@ -12,7 +12,7 @@ import lombok.NoArgsConstructor;
  */
 @Entity
 @Getter
-@NoArgsConstructor(access=AccessLevel.PROTECTED)
+@NoArgsConstructor(access = AccessLevel.PROTECTED)
 @Table(name = "chunks")
 public class Chunk {
     @Id
@@ -33,11 +33,11 @@ public class Chunk {
     // 개인정보를 가린 텍스트
     @Column(nullable = false)
     private String content;
-    // 파일 안의 위치(쪽, 시트와 칸, 문단, 슬라이드)
+    // 파일 안의 위치(쪽, 시트와 셀, 문단, 슬라이드)
     @Column(nullable = false)
     private String location;
 
-    // 검색 평가용 위치 (EVAL-001). 정답 구간과 같은 기준
+    // 검색 평가용 위치 (EVAL-001). 정답 구간과 같은 기준. 위치를 남기지 않은 조각이면 null
     @Column(name = "doc_id")
     private String docId;
     @Column(name = "start_char")

@@ -1,14 +1,16 @@
-package com.nagalge.domain.knowledge.repository;
+package com.nagalge.domain.evidence.repository;
 
-import com.nagalge.domain.knowledge.entity.Chunk;
+import com.nagalge.domain.evidence.entity.Chunk;
 import org.springframework.data.jpa.repository.JpaRepository;
 import org.springframework.data.jpa.repository.Query;
 import org.springframework.data.repository.query.Param;
 
+import java.time.LocalDate;
 import java.util.Collection;
 import java.util.List;
 import java.util.UUID;
 
+/** 근거 찾기 (IAPI-012)가 읽는 조각과 승인본. 모든 조회에 회사·건 조건을 붙인다 */
 public interface EvidenceRepository extends JpaRepository<Chunk, Long> {
 
     @Query(value = """
@@ -45,12 +47,15 @@ public interface EvidenceRepository extends JpaRepository<Chunk, Long> {
              ORDER BY c.embedding <=> CAST(:queryVector AS halfvec(3072))
              LIMIT :limit
             """, nativeQuery = true)
-    List<EvidenceHit> searchByVector(@Param("companyId") Long companyId,
-                                     @Param("handoverId") Long handoverId,
-                                     @Param("queryVector") String queryVector,
-                                     @Param("limit") int limit);
+    /** 뜻이 가까운 순으로 찾는다 (코사인 거리). 지금은 BM25 를 쓰고 있어 테스트에서만 부른다 */
+    List<EvidenceHit> searchByVector(
+            @Param("companyId") Long companyId,
+            @Param("handoverId") Long handoverId,
+            @Param("queryVector") String queryVector,
+            @Param("limit") int limit
+    );
 
-    /* BM25 로 찾은 조각의 본문과 출처. 번호로 찾아도 회사·건 조건을 다시 붙인다 */
+    /** BM25 로 찾은 조각의 본문과 출처. 번호로 찾아도 회사·건 조건을 다시 붙인다 */
     @Query(value = """
             SELECT c.id AS id,
                    c.content AS content,
@@ -68,24 +73,35 @@ public interface EvidenceRepository extends JpaRepository<Chunk, Long> {
                AND c.handover_id = :handoverId
                AND c.id IN (:ids)
             """, nativeQuery = true)
-    List<ChunkRow> findChunks(@Param("companyId") Long companyId,
-                              @Param("handoverId") Long handoverId,
-                              @Param("ids") Collection<Long> ids);
+    List<ChunkRow> findChunks(
+            @Param("companyId") Long companyId,
+            @Param("handoverId") Long handoverId,
+            @Param("ids") Collection<Long> ids
+    );
 
-    /* 색인할 조각 본문 */
-    @Query("select c.id as id, c.content as content from Chunk c where c.companyId = :companyId and c.handoverId = :handoverId")
+    /** 색인할 조각 본문 */
+    @Query("""
+            select chunk.id as id, chunk.content as content from Chunk chunk
+             where chunk.companyId = :companyId and chunk.handoverId = :handoverId
+            """)
     List<ChunkText> findTexts(@Param("companyId") Long companyId, @Param("handoverId") Long handoverId);
 
-    /* 조각이 추가되거나 지워지면 값이 바뀐다 (조각 수, 마지막 번호) */
-    @Query("select concat(count(c), '-', coalesce(max(c.id), 0)) from Chunk c where c.companyId = :companyId and c.handoverId = :handoverId")
+    /** 조각이 추가되거나 지워지면 값이 바뀐다 (조각 수, 마지막 번호) */
+    @Query("""
+            select concat(count(chunk), '-', coalesce(max(chunk.id), 0)) from Chunk chunk
+             where chunk.companyId = :companyId and chunk.handoverId = :handoverId
+            """)
     String findVersion(@Param("companyId") Long companyId, @Param("handoverId") Long handoverId);
 
-    // 인터페이스 기반 projection
+    // ---- 조회 결과를 받는 인터페이스 ----
+
+    /** 색인할 때 쓰는 조각 */
     interface ChunkText {
         Long getId();
         String getContent();
     }
 
+    /** 조각과 그 조각이 나온 자료 */
     interface ChunkRow {
         Long getId();
         String getContent();
@@ -94,9 +110,10 @@ public interface EvidenceRepository extends JpaRepository<Chunk, Long> {
         Integer getStartChar();
         Integer getEndChar();
         String getFileName();
-        java.time.LocalDate getFileDate();
+        LocalDate getFileDate();
     }
 
+    /** 벡터 검색 결과. 점수는 코사인 유사도다 */
     interface EvidenceHit extends ChunkRow {
         Double getScore();
     }
