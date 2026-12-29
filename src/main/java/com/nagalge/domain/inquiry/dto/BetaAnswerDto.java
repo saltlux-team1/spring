@@ -1,9 +1,9 @@
 package com.nagalge.domain.inquiry.dto;
 
-import java.math.BigDecimal;
-import java.time.OffsetDateTime;
+import com.nagalge.domain.aicall.dto.AiCallDto.AiCall;
+import com.nagalge.domain.aicall.dto.AiCallDto.ToolCall;
+
 import java.util.List;
-import java.util.Map;
 
 /** AI 서버의 베타봇 답 만들기 (IAPI-007) 요청과 응답. Spring  ←── BetaAnswerDto ──→  AI 서버 */
 public class BetaAnswerDto {
@@ -61,37 +61,6 @@ public class BetaAnswerDto {
             evidence = evidence == null ? List.of() : evidence;
         }
     }
-
-    /** 외부 모델 호출 한 번의 기록 (TBL-030). 토큰, 비용, 시간만 있고 질문과 답의 원문은 없다 */
-    public record AiCall(
-            String callRef,
-            String purpose,
-            String model,
-            String promptVersion,
-            String reasoningSetting,
-            OffsetDateTime sentAt,
-            int inputTokens,
-            int outputTokens,
-            int cacheReadTokens,
-            int cacheWriteTokens,
-            BigDecimal costUsd,
-            Integer firstTokenMs,       // AI 서버가 재지 않았으면 null
-            Integer totalMs,
-            String result,
-            String stopReason,          // 모델이 멈춘 이유를 주지 않으면 null
-            String traceId
-    ) {}
-
-    /** 봇이 도구를 한 번 쓴 기록 (TBL-031) */
-    public record ToolCall(
-            String callRef,             // 이 도구를 부른 AiCall 의 callRef
-            String conversationId,
-            String toolName,
-            String targetId,            // 찾은 근거가 없으면 null
-            Map<String, Object> arguments,
-            String result,
-            OffsetDateTime calledAt
-    ) {}
 
     /** AI 서버의 오류 응답. 화면용 오류로 바꿀 때 쓰는 코드만 읽는다 */
     public record Failure(String businessCode) {}
