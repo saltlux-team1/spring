@@ -1,12 +1,17 @@
 package com.nagalge.domain.evaluation;
 
 import static org.assertj.core.api.Assertions.*;
+import static org.mockito.Mockito.*;
 
 import com.nagalge.domain.evaluation.dto.EvalAiDto.*;
 import com.nagalge.domain.evaluation.service.AiServerHttp;
+import com.nagalge.domain.evaluation.service.EvalAiClientImpls.HttpBetabotAnswers;
 import com.nagalge.domain.evaluation.service.EvalAiClientImpls.HttpGrading;
 import com.nagalge.domain.evaluation.service.EvalAiClientImpls.HttpRecording;
 import com.nagalge.domain.evaluation.service.EvalAiException;
+import com.nagalge.domain.inquiry.repository.BetabotMessageRepository;
+import com.nagalge.global.security.RunScope;
+import com.nagalge.global.security.RunScopes;
 import com.sun.net.httpserver.HttpServer;
 
 import org.junit.jupiter.api.*;
@@ -21,10 +26,11 @@ import java.nio.charset.StandardCharsets;
 import java.time.OffsetDateTime;
 import java.util.List;
 import java.util.Map;
+import java.util.Optional;
 import java.util.UUID;
 import java.util.concurrent.ConcurrentHashMap;
 
-/** IAPI-009·010 호출과 AI 서버 오류 → EvalAiException 변환 (가짜 HTTP 서버로) */
+/** IAPI-007·009·010 호출과 AI 서버 오류 → EvalAiException 변환 (가짜 HTTP 서버로) */
 class AiServerHttpTest {
     private static final Call CALL = new Call(new Scope("1", "2"), "scope-token", "trace-1");
     private static final GradeRequest REQUEST = new GradeRequest(new Scope("1", "2"), "61", "9001", "질문",
@@ -44,6 +50,7 @@ class AiServerHttpTest {
             seen.put("auth", exchange.getRequestHeaders().getFirst("Authorization"));
             seen.put("scope", exchange.getRequestHeaders().getFirst("X-Run-Scope"));
             seen.put("trace", exchange.getRequestHeaders().getFirst("X-Trace-Id"));
+            seen.put("upgrade", String.valueOf(exchange.getRequestHeaders().getFirst("Upgrade")));
             seen.put("body", new String(exchange.getRequestBody().readAllBytes(), StandardCharsets.UTF_8));
             try {
                 Thread.sleep(delayMs);
@@ -55,6 +62,7 @@ class AiServerHttpTest {
             exchange.getResponseBody().write(bytes);
             exchange.close();
         };
+        server.createContext("/internal/v1/beta-answers", handler);
         server.createContext("/internal/v1/eval-gradings", handler);
         server.createContext("/internal/v1/eval-records", handler);
         server.start();
@@ -96,7 +104,7 @@ class AiServerHttpTest {
         assertThat(grade.factJudgements()).containsExactly(new FactJudgement("required", "사실 1", "correct"));
         assertThat(grade.aiCalls().getFirst().costUsd()).isEqualByComparingTo("0.0012");
         assertThat(seen).containsEntry("auth", "Bearer secret").containsEntry("scope", "scope-token")
-                .containsEntry("trace", "trace-1");
+                .containsEntry("trace", "trace-1").containsEntry("upgrade", "null");
         assertThat(seen.get("body")).contains("\"resultId\":\"9001\"", "\"requiredFacts\":[\"사실 1\"]");
     }
 
@@ -142,6 +150,88 @@ class AiServerHttpTest {
         assertThat(e.code()).isEqualTo("SERVICE_UNAUTHORIZED");
         assertThat(e.fatal()).isTrue();
         assertThat(seen).isEmpty();
+    }
+
+    private static final AnswerRequest ASK = new AnswerRequest(new Scope("1", "2"), "질문", "graph");
+
+    private final RunScopes runScopes = new RunScopes("test-secret");
+    private final BetabotMessageRepository betabotMessageRepository = mock(BetabotMessageRepository.class);
+
+    private HttpBetabotAnswers betabot() {
+        String url = "http://127.0.0.1:" + server.getAddress().getPort();
+        var http = new AiServerHttp(url, "secret", 1000, 2000, json);
+        return new HttpBetabotAnswers(http, runScopes, betabotMessageRepository);
+    }
+
+    private EvalAiException betabotFailure(AnswerRequest request) {
+        return catchThrowableOfType(EvalAiException.class, () -> betabot().answer(CALL, request));
+    }
+
+    @Test
+    @DisplayName("IAPI-007: 승인본 범위로 서명해 묻고, 위치 없는 근거도 순위 자리를 지킨다")
+    void answers() throws Exception {
+        when(betabotMessageRepository.findLatestDocumentId(1L, 2L)).thenReturn(Optional.of(30L));
+        status = 200;
+        body = """
+                {"conversationId":"run-beta-2-trace-1","verdict":"answered","answer":"사용 전날",
+                 "evidence":[{"kind":"chunk","id":"7"}],"conflicts":[],"toolCalls":[],"aiCalls":[],
+                 "retrievedEvidence":[{"docId":null,"startChar":null,"endChar":null},
+                                      {"docId":"4101","startChar":120,"endChar":155}]}""";
+
+        Answer answer = betabot().answer(CALL, ASK);
+
+        assertThat(answer.answer()).isEqualTo("사용 전날");
+        assertThat(answer.evidence()).containsExactly(new Span(null, null, null), new Span("4101", 120, 155));
+        assertThat(json.readTree(seen.get("body"))).isEqualTo(json.readTree(
+                "{\"scope\":{\"companyId\":\"1\",\"handoverId\":\"2\"},\"question\":\"질문\",\"history\":[]}"));
+        assertThat(runScopes.verify(seen.get("scope"))).isEqualTo(
+                new RunScope(RunScope.FIND_APPROVED_EVIDENCE, "1", "2", "30", "run-beta-2-trace-1"));
+    }
+
+    @Test
+    @DisplayName("IAPI-007: 모름과 업무 밖은 채점할 글로 바꾸고, 모르는 판정은 AI_OUTPUT_INVALID")
+    void unanswered() {
+        when(betabotMessageRepository.findLatestDocumentId(1L, 2L)).thenReturn(Optional.of(30L));
+        status = 200;
+        body = """
+                {"verdict":"unknown","answer":null,"aiCalls":[],
+                 "retrievedEvidence":[{"docId":"4101","startChar":0,"endChar":9}]}""";
+        Answer unknown = betabot().answer(CALL, ASK);
+        assertThat(unknown.answer()).isEqualTo("문서에서 답을 찾을 수 없습니다.");
+        assertThat(unknown.evidence()).containsExactly(new Span("4101", 0, 9));
+
+        body = "{\"verdict\":\"out_of_scope\",\"answer\":null,\"aiCalls\":[],\"retrievedEvidence\":[]}";
+        assertThat(betabot().answer(CALL, ASK).answer()).isNotBlank();
+
+        body = "{\"verdict\":\"other\",\"answer\":null,\"aiCalls\":[],\"retrievedEvidence\":[]}";
+        EvalAiException e = betabotFailure(ASK);
+        assertThat(e.code()).isEqualTo("AI_OUTPUT_INVALID");
+        assertThat(e.fatal()).isFalse();
+    }
+
+    @Test
+    @DisplayName("IAPI-007: 승인본 없음, vector 검색, 검색 목록 없음, 종료된 건은 실행 전체 실패")
+    void betabotFatal() {
+        when(betabotMessageRepository.findLatestDocumentId(1L, 2L)).thenReturn(Optional.empty());
+        EvalAiException e = betabotFailure(ASK);
+        assertThat(e.code()).isEqualTo("AI_PROVIDER_UNCONFIGURED");
+        assertThat(e.fatal()).isTrue();
+
+        e = betabotFailure(new AnswerRequest(new Scope("1", "2"), "질문", "vector"));
+        assertThat(e.code()).isEqualTo("AI_PROVIDER_UNCONFIGURED");
+        assertThat(e.fatal()).isTrue();
+        assertThat(seen).isEmpty();
+
+        when(betabotMessageRepository.findLatestDocumentId(1L, 2L)).thenReturn(Optional.of(30L));
+        status = 200;
+        body = "{\"verdict\":\"answered\",\"answer\":\"답\",\"evidence\":[],\"aiCalls\":[]}";
+        e = betabotFailure(ASK);
+        assertThat(e.code()).isEqualTo("AI_OUTPUT_INVALID");
+        assertThat(e.fatal()).isTrue();
+
+        status = 409;
+        body = "{\"businessCode\":\"HANDOVER_UNAVAILABLE\",\"retryable\":false}";
+        assertThat(betabotFailure(ASK).fatal()).isTrue();
     }
 
     private static final UUID RECORD_ID = UUID.fromString("0f8b2c1e-4a8e-4c1f-9d55-2b6f8e1a7c30");

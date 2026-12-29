@@ -24,6 +24,7 @@ class RetrievalMetricsTest {
         assertThat(RetrievalMetrics.hit(new Span("4101", 155, 200), GOLD_A)).isFalse();
         assertThat(RetrievalMetrics.hit(new Span("4101", 0, 120), GOLD_A)).isFalse();
         assertThat(RetrievalMetrics.hit(new Span("9999", 120, 155), GOLD_A)).isFalse();
+        assertThat(RetrievalMetrics.hit(Span.of("4101", null, 155), GOLD_A)).isFalse();
     }
 
     @Test
