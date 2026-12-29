@@ -5,6 +5,7 @@ import com.nagalge.domain.account.entity.Member;
 
 import java.util.List;
 
+/** 계정 쪽에서 인수인계 건의 역할과 참여를 물어보는 창구. 구현은 HandoverService다 */
 public interface CaseAccess {
     List<CaseRole> roles(Member member);
 
@@ -13,6 +14,6 @@ public interface CaseAccess {
     void join(String id, String role, Member member, String invitationId);
 
     default boolean canSee(Member member, String id) {
-        return roles(member).stream().anyMatch(r -> r.handoverId().equals(id));
+        return roles(member).stream().anyMatch(caseRole -> caseRole.handoverId().equals(id));
     }
 }

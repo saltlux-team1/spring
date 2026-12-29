@@ -16,18 +16,22 @@ import org.springframework.transaction.annotation.Transactional;
 import java.time.OffsetDateTime;
 import java.util.*;
 
+/** 감사 기록을 남기고 보여 준다 (API-060) */
 @Service
 @Transactional
 @EnableScheduling
 public class AuditService {
     public record Page(List<AuditLog> items, String nextCursor) {}
 
-    private final Sessions sessions;
-    private final AuditRepository logs;
+    private static final String DELETED = "deleted";
+    private static final int RETENTION_YEARS = 1;    // 감사 기록을 보관하는 기간
 
-    public AuditService(Sessions sessions, AuditRepository logs) {
+    private final Sessions sessions;
+    private final AuditRepository auditRepository;
+
+    public AuditService(Sessions sessions, AuditRepository auditRepository) {
         this.sessions = sessions;
-        this.logs = logs;
+        this.auditRepository = auditRepository;
     }
 
     public void record(
@@ -42,16 +46,18 @@ public class AuditService {
 
     public boolean wasDeleted(Member actor, String id, UUID key) {
         return actor.company != null
-                && logs.wasRecorded(
-                        actor.company.id(), Long.valueOf(actor.id()), id, key, "deleted", sessions.now().minusYears(1));
+                && auditRepository.wasRecorded(
+                        actor.company.id(), Long.valueOf(actor.id()), id, key, DELETED,
+                        sessions.now().minusYears(RETENTION_YEARS));
     }
 
     public void record(Member actor, String company, String action, String handover, String type,
                        String target, UUID key) {
-        if (actor != null && !actor.has("super_admin") && !actor.company.id().equals(company))
+        if (actor != null && !actor.has("super_admin") && !actor.company.id().equals(company)) {
             throw new BusinessException(FORBIDDEN);
+        }
         try {
-            logs.saveAndFlush(
+            auditRepository.saveAndFlush(
                     new AuditEntry(
                             sessions.now(),
                             company,
@@ -67,18 +73,20 @@ public class AuditService {
         }
     }
 
-    public Page read(
-            String token,
+    /** API-060 감사 기록 열람 */
+    public Page list(
+            String memberId,
             String company,
             OffsetDateTime from,
             OffsetDateTime to,
             String action,
             long cursor,
             int limit) {
-        sessions.current(token).require("super_admin");
-        if (from != null && to != null && from.isAfter(to))
+        sessions.current(memberId).require("super_admin");
+        if (from != null && to != null && from.isAfter(to)) {
             throw new BusinessException(INVALID_PERIOD);
-        var rows = logs.before(cursor, company, action, from, to, PageRequest.of(0, limit + 1))
+        }
+        var rows = auditRepository.before(cursor, company, action, from, to, PageRequest.of(0, limit + 1))
                 .stream().map(AuditEntry::view).toList();
         return rows.size() > limit
                 ? new Page(rows.subList(0, limit), rows.get(limit - 1).id())

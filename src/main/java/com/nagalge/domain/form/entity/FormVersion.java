@@ -40,8 +40,9 @@ public class FormVersion {
     public Form view() {
         var sections = new ArrayList<Form.Section>();
         for (FormQuestion item : items) {
-            if (sections.size() < item.sectionOrder())
+            if (sections.size() < item.sectionOrder()) {
                 sections.add(new Form.Section(item.sectionOrder(), item.sectionName(), new ArrayList<>()));
+            }
             sections.getLast().questions().add(new Form.Question(item.id(), item.questionOrder(),
                     item.text(), item.required()));
         }

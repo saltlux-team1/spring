@@ -37,6 +37,7 @@ public class LatestItemRepository {
     public record CandidateDetail(
             long id,
             long itemId,
+            long chunkId,
             String value,
             LocalDate decidedOn,        // 날짜를 확인할 수 없으면 null
             String fileName,
@@ -73,7 +74,7 @@ public class LatestItemRepository {
     // 건의 후보를 한 번에 읽는다. 항목마다 따로 읽으면 항목 수만큼 조회가 늘어난다
     public List<CandidateDetail> findCandidateDetails(long companyId, long handoverId) {
         return jdbcClient.sql("""
-                        select c.id, c.latest_item_id as item_id, c.value_text as value, c.decided_on,
+                        select c.id, c.latest_item_id as item_id, c.chunk_id, c.value_text as value, c.decided_on,
                                m.file_name, k.location, m.file_dated_at,
                                c.is_proposed as proposed, c.is_confirmed as confirmed
                         from latest_candidates c
@@ -125,6 +126,32 @@ public class LatestItemRepository {
                         where id = :itemId
                         """)
                 .param("status", RECONFIRM)
+                .param("itemId", itemId)
+                .update();
+    }
+
+    // 고른 후보 하나만 확정으로 남긴다. 확정은 항목마다 하나뿐이라(유니크 인덱스) 앞의 확정을 먼저 푼다
+    public void confirm(long itemId, long candidateId, long memberId, OffsetDateTime now) {
+        jdbcClient.sql("""
+                        update latest_candidates set is_confirmed = false
+                        where latest_item_id = :itemId and is_confirmed
+                        """)
+                .param("itemId", itemId)
+                .update();
+        jdbcClient.sql("""
+                        update latest_candidates set is_confirmed = true
+                        where id = :candidateId and latest_item_id = :itemId
+                        """)
+                .param("candidateId", candidateId)
+                .param("itemId", itemId)
+                .update();
+        jdbcClient.sql("""
+                        update latest_items set status = :status, confirmed_at = :now, confirmed_by = :memberId
+                        where id = :itemId
+                        """)
+                .param("status", CONFIRMED)
+                .param("now", now)
+                .param("memberId", memberId)
                 .param("itemId", itemId)
                 .update();
     }

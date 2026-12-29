@@ -17,17 +17,23 @@ import tools.jackson.core.type.TypeReference;
 import tools.jackson.databind.ObjectReader;
 import java.util.function.Supplier;
 
+/** 요청한 회원을 찾아 잠그고, 같은 요청 키로 다시 온 요청에는 저장한 응답을 돌려준다 */
 @Service
 @Transactional
 public class Sessions {
-    private final AccountRepository accounts;
-    private final RequestReplayRepository results;
-    private final ObjectMapper json;
+    private static final int EXPIRE_INTERVAL_MILLIS = 60_000;
 
-    public Sessions(AccountRepository accounts, RequestReplayRepository results, ObjectMapper json) {
-        this.accounts = accounts;
-        this.results = results;
-        this.json = json;
+    private final AccountRepository accountRepository;
+    private final RequestReplayRepository requestReplayRepository;
+    private final ObjectMapper objectMapper;
+
+    public Sessions(
+            AccountRepository accountRepository,
+            RequestReplayRepository requestReplayRepository,
+            ObjectMapper objectMapper) {
+        this.accountRepository = accountRepository;
+        this.requestReplayRepository = requestReplayRepository;
+        this.objectMapper = objectMapper;
     }
 
     public OffsetDateTime now() {
@@ -44,7 +50,7 @@ public class Sessions {
 
     public Member current(String principal) {
         if (principal == null) throw new BusinessException(UNAUTHENTICATED);
-        Member member = accounts.lockById(Long.valueOf(principal));
+        Member member = accountRepository.lockById(Long.valueOf(principal));
         if (member == null) throw new BusinessException(UNAUTHENTICATED);
         return member;
     }
@@ -52,48 +58,54 @@ public class Sessions {
     @Transactional(readOnly = true)
     public Member currentForRead(String principal) {
         if (principal == null) throw new BusinessException(UNAUTHENTICATED);
-        return accounts.findById(Long.valueOf(principal))
+        return accountRepository.findById(Long.valueOf(principal))
                 .orElseThrow(() -> new BusinessException(UNAUTHENTICATED));
     }
 
-    @Scheduled(fixedDelay = 60000)
+    @Scheduled(fixedDelay = EXPIRE_INTERVAL_MILLIS)
     public void expire() {
-        results.deleteByExpiresAtLessThanEqual(now());
+        requestReplayRepository.deleteByExpiresAtLessThanEqual(now());
     }
 
-    public <T> T once(Member m, String op, UUID key, Object body, Class<T> type, Supplier<T> work) {
-        return execute(m, op, key, body, json.readerFor(type), work);
+    public <T> T once(Member member, String operation, UUID key, Object body, Class<T> type, Supplier<T> work) {
+        return execute(member, operation, key, body, objectMapper.readerFor(type), work);
     }
 
-    public Map<String, Object> onceMap(Member m, String op, UUID key, Object body,
+    public Map<String, Object> onceMap(Member member, String operation, UUID key, Object body,
                                        Supplier<Map<String, Object>> work) {
-        var reader = json.readerFor(new TypeReference<Map<String, Object>>() {});
-        return execute(m, op, key, body, reader, work);
+        var reader = objectMapper.readerFor(new TypeReference<Map<String, Object>>() {});
+        return execute(member, operation, key, body, reader, work);
     }
 
     // current에서 잠근 회원 행을 기준으로 같은 계정의 동시 요청을 직렬화한다.
-    private <T> T execute(Member m, String op, UUID key, Object body, ObjectReader reader, Supplier<T> work) {
-        if (m.ended()) throw new BusinessException(FORBIDDEN);
-        String company = m.company == null ? null : m.company.id();
-        String fingerprint = Invitation.digest(json.writeValueAsString(body));
-        RequestReplay saved = results.findByMemberIdAndApiAndRequestKey(m.id(), op, key);
+    private <T> T execute(Member member, String operation, UUID key, Object body, ObjectReader reader,
+                          Supplier<T> work) {
+        if (member.ended()) throw new BusinessException(FORBIDDEN);
+        String company = member.company == null ? null : member.company.id();
+        String fingerprint = Invitation.digest(objectMapper.writeValueAsString(body));
+        RequestReplay saved = requestReplayRepository.findByMemberIdAndApiAndRequestKey(member.id(), operation, key);
         if (saved != null && saved.active(now())) {
             if (!saved.fingerprint().equals(fingerprint)) throw new BusinessException(IDEMPOTENCY_CONFLICT);
             return reader
                     .without(tools.jackson.databind.cfg.DateTimeFeature.ADJUST_DATES_TO_CONTEXT_TIME_ZONE)
-                    .readValue(json.readTree(saved.response()).get("body").toString());
+                    .readValue(objectMapper.readTree(saved.response()).get("body").toString());
         }
         if (saved != null) {
-            results.delete(saved);
-            results.flush();
+            requestReplayRepository.delete(saved);
+            requestReplayRepository.flush();
         }
         T value = work.get();
         String caseId = value instanceof CaseResult result ? result.caseId() : null;
-        if (op.startsWith("direct/") || op.startsWith("declare/") || op.startsWith("material/")) caseId = op.split("/")[1];
-        var ref = json.createObjectNode();
+        if (operation.startsWith("direct/")
+                || operation.startsWith("declare/")
+                || operation.startsWith("material/")) {
+            caseId = operation.split("/")[1];
+        }
+        var ref = objectMapper.createObjectNode();
         ref.put("handoverId", caseId);
-        ref.set("body", json.valueToTree(value));
-        results.save(new RequestReplay(company, m.id(), op, key, fingerprint, json.writeValueAsString(ref), now()));
+        ref.set("body", objectMapper.valueToTree(value));
+        requestReplayRepository.save(new RequestReplay(
+                company, member.id(), operation, key, fingerprint, objectMapper.writeValueAsString(ref), now()));
         return value;
     }
 
@@ -102,10 +114,10 @@ public class Sessions {
     }
 
     public void forgetInvite(String invitationId) {
-        results.deleteByApi("resend/" + invitationId);
+        requestReplayRepository.deleteByApi("resend/" + invitationId);
     }
 
     public void forgetCase(String id) {
-        results.deleteByHandoverId(id);
+        requestReplayRepository.deleteByHandoverId(id);
     }
 }
