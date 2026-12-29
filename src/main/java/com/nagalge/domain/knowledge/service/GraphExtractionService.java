@@ -18,21 +18,25 @@ import org.springframework.http.client.JdkClientHttpRequestFactory;
 import org.springframework.stereotype.Service;
 import org.springframework.web.client.RestClient;
 
+/** JOB-02에서 IAPI-002를 호출해 임시 그래프에 저장할 추출 결과를 받는다. */
 @Service
 public class GraphExtractionService {
-    private final RestClient client;
-    private final GraphPersistenceService persistence;
+    private static final Duration CONNECT_TIMEOUT = Duration.ofSeconds(5);
+    private static final Duration READ_TIMEOUT = Duration.ofSeconds(120);
 
-    public GraphExtractionService(GraphPersistenceService persistence) {
-        this.persistence = persistence;
+    private final GraphPersistenceService graphPersistenceService;
+    private final RestClient restClient;
+
+    public GraphExtractionService(GraphPersistenceService graphPersistenceService) {
+        this.graphPersistenceService = graphPersistenceService;
         var http = HttpClient.newBuilder()
                 .version(HttpClient.Version.HTTP_1_1)
-                .connectTimeout(Duration.ofSeconds(5))
+                .connectTimeout(CONNECT_TIMEOUT)
                 .followRedirects(HttpClient.Redirect.NEVER)
                 .build();
         var factory = new JdkClientHttpRequestFactory(http);
-        factory.setReadTimeout(Duration.ofSeconds(120));
-        client = RestClient.builder().requestFactory(factory).build();
+        factory.setReadTimeout(READ_TIMEOUT);
+        restClient = RestClient.builder().requestFactory(factory).build();
     }
 
     public Outcome extractAndSaveDraft(
@@ -40,7 +44,7 @@ public class GraphExtractionService {
             GraphExtractionRequest request, MaterialSource material
     ) {
         var response = extract(aiServer, serviceToken, runScope, traceId, request);
-        return new Outcome(persistence.saveDraft(request, response, material), response.aiCalls());
+        return new Outcome(graphPersistenceService.saveDraft(request, response, material), response.aiCalls());
     }
 
     GraphExtractionResponse extract(
@@ -55,7 +59,7 @@ public class GraphExtractionService {
         requireHeader(runScope, "X-Run-Scope");
         requireHeader(traceId, "X-Trace-Id");
 
-        var httpResponse = client.post()
+        var httpResponse = restClient.post()
                 .uri(endpoint)
                 .headers(headers -> headers.setBearerAuth(serviceToken))
                 .header("X-Run-Scope", runScope)
@@ -96,5 +100,8 @@ public class GraphExtractionService {
         }
     }
 
-    public record Outcome(SaveResult saved, List<Map<String, Object>> aiCalls) { }
+    public record Outcome(
+            SaveResult saved,
+            List<Map<String, Object>> aiCalls
+    ) { }
 }

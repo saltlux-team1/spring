@@ -3,6 +3,7 @@ package com.nagalge.domain.knowledge.dto;
 import java.util.List;
 import java.util.Objects;
 
+/** IAPI-002에 보내는 자료 조각과 문항이다. */
 public record GraphExtractionRequest(
         Scope scope,
         String materialId,
@@ -16,14 +17,21 @@ public record GraphExtractionRequest(
         questions = List.copyOf(questions);
     }
 
-    public record Scope(String companyId, String handoverId) {
+    public record Scope(
+            String companyId,
+            String handoverId
+    ) {
         public Scope {
             requireId(companyId, "companyId");
             requireId(handoverId, "handoverId");
         }
     }
 
-    public record Chunk(String chunkId, String text, String location) {
+    public record Chunk(
+            String chunkId,
+            String text,
+            String location
+    ) {
         public Chunk {
             requireId(chunkId, "chunkId");
             requireText(text, "text");
@@ -31,7 +39,12 @@ public record GraphExtractionRequest(
         }
     }
 
-    public record Question(String questionId, String section, String name, boolean required) {
+    public record Question(
+            String questionId,
+            String section, // 소속 구역이 없으면 null
+            String name,
+            boolean required
+    ) {
         public Question {
             requireId(questionId, "questionId");
             requireText(name, "name");
