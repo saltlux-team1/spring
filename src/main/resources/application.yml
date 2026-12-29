@@ -66,8 +66,10 @@ nagalge:
   admin:
     email: ${NAGALGE_ADMIN_EMAIL:}
     password: ${NAGALGE_ADMIN_PASSWORD:}
-  # 자료 원본을 저장하는 폴더
+  # 자료 원본을 저장하는 곳
   storage:
+    type: ${NAGALGE_STORAGE_TYPE:local}       # local은 아래 폴더, s3는 아래 버킷에 저장한다
+    bucket: ${NAGALGE_STORAGE_BUCKET:}
     dir: ${NAGALGE_STORAGE_DIR:${java.io.tmpdir}/nagalge-materials}
   internal:
     ai-service-token: ${AI_SERVICE_TOKEN:}
