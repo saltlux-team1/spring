@@ -58,7 +58,7 @@ class DueCloseIntegrationTest {
 
     private String declared() {
         String id = approved();
-        cases.change(owner.id(), id, UUID.randomUUID(), false);
+        cases.declareClose(owner.id(), id, UUID.randomUUID());
         return id;
     }
 
@@ -100,7 +100,7 @@ class DueCloseIntegrationTest {
         String approved = approved(), waiting = declared(), drafting = create();
 
         // 종료 처리 전에도 종료일이 지나면 볼 수 없다
-        assertThrows(BusinessException.class, () -> cases.detail(owner.id(), deadline));
+        assertThrows(BusinessException.class, () -> cases.get(owner.id(), deadline));
         dueClose.run();
         dueClose.run();
 
@@ -121,7 +121,7 @@ class DueCloseIntegrationTest {
             dueClose.run();
             assertOpen(broken, "approved");
             assertClosedOnce(next, "deadline");
-            assertThrows(BusinessException.class, () -> cases.detail(owner.id(), broken));
+            assertThrows(BusinessException.class, () -> cases.get(owner.id(), broken));
         } finally {
             jdbc.execute("alter table audit_logs drop constraint test_due_close_failure");
         }
