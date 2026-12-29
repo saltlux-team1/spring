@@ -8,21 +8,31 @@ import java.time.Duration;
 import java.util.Optional;
 import java.util.UUID;
 
-// 자료 처리 작업(jobs의 material_process). 파일 하나가 작업 하나다
+/**
+ * 자료 처리 작업(jobs의 material_process). 파일 하나가 작업 하나다.
+ * 작업을 고르면서 바로 잠그고 값까지 돌려받아야(update ... returning) 해서 JdbcClient를 쓴다.
+ */
 @Repository
 @RequiredArgsConstructor
 public class MaterialJobRepository {
     public static final int MAX_ATTEMPTS = 3;
 
-    private final JdbcClient jdbc;
+    private final JdbcClient jdbcClient;
 
     // leaseToken: 이 작업을 맡고 있다는 표시. 다른 서버가 이어받으면 값이 바뀐다
-    public record MaterialJob(long id, long companyId, long handoverId, long materialId, UUID roundKey,
-                              int attempts, UUID leaseToken) {}
+    public record MaterialJob(
+            long id,
+            long companyId,
+            long handoverId,
+            long materialId,
+            UUID roundKey,
+            int attempts,
+            UUID leaseToken
+    ) {}
 
     // 실행 시각이 된 작업이나, 맡은 서버가 멈춰 시간이 지난 작업 하나를 맡는다
     public Optional<MaterialJob> claimNext(Duration lease) {
-        return jdbc.sql("""
+        return jdbcClient.sql("""
                         update jobs j
                         set status = 'running', attempts = j.attempts + 1, lease_token = gen_random_uuid(),
                             lease_expires_at = now() + :leaseMillis * interval '1 millisecond'
@@ -44,7 +54,7 @@ public class MaterialJobRepository {
 
     // 맡은 시간을 늘린다. 건이 종료됐거나 다른 서버가 이어받았으면 false
     public boolean renew(MaterialJob job, Duration lease) {
-        return jdbc.sql("""
+        return jdbcClient.sql("""
                         update jobs set lease_expires_at = now() + :leaseMillis * interval '1 millisecond'
                         where id = :id and status = 'running' and lease_token = :leaseToken
                         """)
@@ -56,7 +66,7 @@ public class MaterialJobRepository {
 
     // graphExtracted: 그래프 추출까지 끝났는지. 원본은 이 값이 있는 자료만 지운다
     public boolean succeed(MaterialJob job, boolean graphExtracted) {
-        return jdbc.sql("""
+        return jdbcClient.sql("""
                         update jobs
                         set status = 'succeeded', finished_at = now(), error_code = null,
                             lease_token = null, lease_expires_at = null,
@@ -71,7 +81,7 @@ public class MaterialJobRepository {
 
     // error_code가 있으면 건 화면에 실패로 보이므로 다시 시도할 때는 넣지 않는다
     public boolean retryLater(MaterialJob job, Duration delay) {
-        return jdbc.sql("""
+        return jdbcClient.sql("""
                         update jobs
                         set status = 'waiting', run_at = now() + :delayMillis * interval '1 millisecond',
                             lease_token = null, lease_expires_at = null
@@ -84,7 +94,7 @@ public class MaterialJobRepository {
     }
 
     public boolean fail(MaterialJob job, String errorCode) {
-        return jdbc.sql("""
+        return jdbcClient.sql("""
                         update jobs
                         set status = 'failed', finished_at = now(), error_code = :errorCode,
                             lease_token = null, lease_expires_at = null
@@ -98,7 +108,7 @@ public class MaterialJobRepository {
 
     // 서버를 끄느라 멈춘 작업을 돌려놓는다. 시도한 횟수로 세지 않는다
     public void release(MaterialJob job) {
-        jdbc.sql("""
+        jdbcClient.sql("""
                         update jobs
                         set status = 'waiting', attempts = attempts - 1, lease_token = null, lease_expires_at = null
                         where id = :id and status = 'running' and lease_token = :leaseToken
@@ -110,7 +120,7 @@ public class MaterialJobRepository {
 
     // API-025: 실패로 끝난 마지막 작업을 다시 대기시킨다. 회차는 그대로다
     public boolean requeueFailed(long companyId, long handoverId, long materialId) {
-        return jdbc.sql("""
+        return jdbcClient.sql("""
                         update jobs
                         set status = 'waiting', attempts = 0, error_code = null, run_at = now(), finished_at = null,
                             payload = payload || '{"retry": true}'
@@ -128,7 +138,7 @@ public class MaterialJobRepository {
 
     // [다시 시도]로 이미 대기하거나 처리하고 있는지
     public boolean isRetrying(long companyId, long handoverId, long materialId) {
-        return jdbc.sql("""
+        return jdbcClient.sql("""
                         select exists (
                             select 1 from jobs
                             where company_id = :companyId and handover_id = :handoverId
@@ -143,20 +153,10 @@ public class MaterialJobRepository {
                 .single();
     }
 
-    // ---- 자료와 건의 상태 ----
-
-    public void setStatus(long materialId, String status, String failureCode) {
-        jdbc.sql("update handover_materials set status = :status, failure_code = :failureCode where id = :id")
-                .param("status", status)
-                .param("failureCode", failureCode)
-                .param("id", materialId)
-                .update();
-    }
-
     // 끝나지 않은 자료 처리나 이번 회차의 그래프 작업이 있으면 처리 중으로 둔다.
     // 실패한 파일을 다른 파일로 바꿨으면 그 실패는 세지 않는다.
     public void settle(long companyId, long handoverId, UUID roundKey) {
-        jdbc.sql("""
+        jdbcClient.sql("""
                         update handovers h
                         set material_status = case
                             when exists (
@@ -164,7 +164,9 @@ public class MaterialJobRepository {
                             ) then 'collecting'
                             when exists (
                                 select 1 from handover_materials m where m.handover_id = h.id and m.status = 'failed'
-                                  and not exists (select 1 from handover_materials r where r.replaces_material_id = m.id)
+                                  and not exists (
+                                      select 1 from handover_materials r where r.replaces_material_id = m.id
+                                  )
                             ) then 'failed'
                             when exists (
                                 select 1 from jobs j where j.handover_id = h.id and j.kind = 'graph_build'
