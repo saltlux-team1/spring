@@ -34,6 +34,8 @@ Flyway 이력이 없는 기존 DB를 유지하려면 먼저 백업하고 스키�
 
 임베딩 뒤 Neo4j 임시 그래프까지 저장하려면 Spring에 `MATERIAL_GRAPH_EXTRACTION_ENABLED=true`와 Neo4j 접속 정보를 설정한다. Spring과 AI 서버에 같은 `GRAPH_EXTRACTION_SCOPE_SECRET`을 설정한다.
 
+자료 원본은 기본으로 서버 폴더에 저장한다. 배포할 때는 `NAGALGE_STORAGE_TYPE=s3`와 `NAGALGE_STORAGE_BUCKET`, `AWS_REGION`을 설정한다. AWS 키는 설정하지 않고 서버의 역할(IAM Role)에 그 버킷의 `s3:PutObject`, `s3:GetObject`, `s3:DeleteObject`, `s3:ListBucket` 권한을 준다.
+
 원본 삭제는 기본값이 꺼짐이다. 삭제가 필요한 환경에서는 그래프 저장까지 확인한 뒤 `MATERIAL_DELETE_ORIGINALS=true`를 설정한다.
 
 ## 패키지 구조

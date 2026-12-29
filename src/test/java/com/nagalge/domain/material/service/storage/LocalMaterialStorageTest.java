@@ -14,13 +14,13 @@ import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertSame;
 import static org.junit.jupiter.api.Assertions.assertThrows;
 
-class MaterialStorageTest {
+class LocalMaterialStorageTest {
     @TempDir Path root;
 
     @Test
     @DisplayName("저장하다 실패하면 쓰다 만 파일을 지운다")
     void removesPartialFileWhenCopyFails() throws IOException {
-        var storage = new MaterialStorage(root.toString());
+        var storage = new LocalMaterialStorage(root.toString());
         var failure = new IOException("원본 읽기 실패");
         var content = new InputStream() {
             private boolean deliveredFirstByte;
@@ -33,7 +33,7 @@ class MaterialStorageTest {
             }
         };
 
-        var error = assertThrows(UncheckedIOException.class, () -> storage.save("1", "2", content));
+        var error = assertThrows(UncheckedIOException.class, () -> storage.save("1", "2", () -> content, 2));
 
         assertSame(failure, error.getCause());
         try (var files = Files.list(root.resolve("1/2"))) {

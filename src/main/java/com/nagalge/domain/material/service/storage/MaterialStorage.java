@@ -1,79 +1,22 @@
 package com.nagalge.domain.material.service.storage;
 
-import org.springframework.beans.factory.annotation.Value;
-import org.springframework.stereotype.Component;
-import org.springframework.util.FileSystemUtils;
+import org.springframework.core.io.InputStreamSource;
 
-import java.io.*;
-import java.nio.file.*;
-import java.util.UUID;
+import java.nio.file.Path;
+import java.util.function.Function;
 
-/** 자료 원본을 서버의 폴더에 두고, 읽고, 지운다 */
-@Component
-public class MaterialStorage {
-    private final Path root;
-
-    public MaterialStorage(@Value("${nagalge.storage.dir}") String dir) {
-        this.root = Path.of(dir).toAbsolutePath().normalize();
-    }
+/** 자료 원본을 두는 곳. 로컬은 서버 폴더, 배포는 S3를 쓴다 (nagalge.storage.type) */
+public interface MaterialStorage {
 
     // 저장한 위치(storage_path)를 돌려준다
-    public String save(String companyId, String handoverId, InputStream content) {
-        String path = companyId + "/" + handoverId + "/" + UUID.randomUUID();
-        Path target = resolve(path);
-        boolean created = false;
-        try (content) {
-            Files.createDirectories(target.getParent());
-            try (var output = Files.newOutputStream(target, StandardOpenOption.CREATE_NEW, StandardOpenOption.WRITE)) {
-                created = true;
-                content.transferTo(output);
-            }
-        } catch (IOException e) {
-            if (created) {
-                try {
-                    Files.deleteIfExists(target);
-                } catch (IOException cleanupError) {
-                    e.addSuppressed(cleanupError);
-                }
-            }
-            throw new UncheckedIOException(e);
-        }
-        return path;
-    }
+    String save(String companyId, String handoverId, InputStreamSource content, long size);
 
-    // 원본을 읽을 수 있는 파일 위치
-    public Path file(String path) {
-        return resolve(path);
-    }
+    // 원본을 파일로 넘겨준다. S3는 임시 파일로 받으므로 reader가 끝나면 그 파일을 쓸 수 없다
+    <T> T read(String path, Function<Path, T> reader);
 
-    public void delete(String path) {
-        // 남은 파일은 건을 닫을 때 폴더째 지운다
-        remove(path);
-    }
+    // 지우고, 파일이 정말 없는지 돌려준다. 남은 파일은 건을 닫을 때 함께 지운다
+    boolean delete(String path);
 
-    // 지우고, 파일이 정말 없는지 돌려준다
-    public boolean remove(String path) {
-        Path target = resolve(path);
-        try {
-            Files.deleteIfExists(target);
-        } catch (IOException ignored) {
-            // 아래에서 남았는지 확인한다
-        }
-        return Files.notExists(target);
-    }
-
-    public void deleteCase(String companyId, String handoverId) {
-        try {
-            FileSystemUtils.deleteRecursively(resolve(companyId + "/" + handoverId));
-        } catch (IOException e) {
-            throw new UncheckedIOException(e);
-        }
-    }
-
-    private Path resolve(String path) {
-        Path target = root.resolve(path).normalize();
-        if (!target.startsWith(root)) throw new IllegalArgumentException("storage path");
-
-        return target;
-    }
+    // 건의 원본을 모두 지운다. 하나라도 지우지 못하면 예외를 던진다
+    void deleteCase(String companyId, String handoverId);
 }

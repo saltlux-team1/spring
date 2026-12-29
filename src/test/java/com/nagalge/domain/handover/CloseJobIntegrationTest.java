@@ -17,10 +17,10 @@ import com.nagalge.global.exception.BusinessException;
 import org.junit.jupiter.api.*;
 import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.boot.test.context.SpringBootTest;
+import org.springframework.core.io.ByteArrayResource;
 import org.springframework.jdbc.core.JdbcTemplate;
 import org.springframework.test.context.bean.override.mockito.*;
 
-import java.io.ByteArrayInputStream;
 import java.io.IOException;
 import java.io.UncheckedIOException;
 import java.nio.file.*;
@@ -64,7 +64,9 @@ class CloseJobIntegrationTest {
     }
 
     private Path file(String id) {
-        return storage.file(storage.save(company, id, new ByteArrayInputStream("원본".getBytes())));
+        byte[] content = "원본".getBytes();
+
+        return storage.read(storage.save(company, id, new ByteArrayResource(content), content.length), file -> file);
     }
 
     private void close(String id) {
