@@ -95,7 +95,7 @@
 - [ ] API-051 골든셋 올리기 · 12/18 · 상 · **머지 전** `eval/main`
 - [ ] API-052 골든셋 보기 · 12/18 · 상 · **머지 전** `eval/main`
 - [ ] API-055 평가 실행 · 12/21 · 상 · **머지 전** `eval/main`
-- [ ] JOB-10 평가 실행 작업 · 12/21 · 상 · **일부** `eval/main`. 남은 일: 베타봇 답(IAPI-007) 연결, `X-Run-Scope` 서명
+- [ ] JOB-10 평가 실행 작업 · 12/21 · 상 · **일부** `eval/main`. 남은 일: 베타봇 응답의 `retrievedEvidence`, vector 검색, 평가 전용 건 자료와 승인본
 - [ ] IAPI-009 평가 채점 · 12/21 · 상 · **머지 전** `eval/main` (spring, ai)
 - [ ] API-056 LangSmith 기록 다시 시도 · 12/22 · 상 · **머지 전** `eval/main`
 - [ ] JOB-11 평가 기록 다시 시도 · 12/22 · 상 · **머지 전** `eval/main`
