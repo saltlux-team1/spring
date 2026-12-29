@@ -1,5 +1,6 @@
 package com.nagalge.domain.material.service.storage;
 
+import org.junit.jupiter.api.DisplayName;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.io.TempDir;
 
@@ -17,6 +18,7 @@ class MaterialStorageTest {
     @TempDir Path root;
 
     @Test
+    @DisplayName("저장하다 실패하면 쓰다 만 파일을 지운다")
     void removesPartialFileWhenCopyFails() throws IOException {
         var storage = new MaterialStorage(root.toString());
         var failure = new IOException("원본 읽기 실패");
