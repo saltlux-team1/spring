@@ -1,7 +1,5 @@
 package com.nagalge.domain.knowledge.service;
 
-import com.nagalge.domain.material.service.MaterialProcessException;
-
 import java.net.URI;
 import java.net.http.HttpClient;
 import java.time.Duration;
@@ -13,6 +11,7 @@ import com.nagalge.domain.knowledge.dto.GraphExtractionRequest;
 import com.nagalge.domain.knowledge.dto.GraphExtractionResponse;
 import com.nagalge.domain.knowledge.service.GraphPersistenceService.MaterialSource;
 import com.nagalge.domain.knowledge.service.GraphPersistenceService.SaveResult;
+import com.nagalge.domain.material.exception.MaterialProcessException;
 import org.springframework.http.HttpStatus;
 import org.springframework.http.MediaType;
 import org.springframework.http.client.JdkClientHttpRequestFactory;
