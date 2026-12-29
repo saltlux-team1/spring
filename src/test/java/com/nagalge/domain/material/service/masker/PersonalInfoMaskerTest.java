@@ -2,6 +2,7 @@ package com.nagalge.domain.material.service.masker;
 
 import com.nagalge.domain.material.service.parser.ExtractedText;
 import com.nagalge.domain.material.service.parser.ExtractedText.Segment;
+import org.junit.jupiter.api.DisplayName;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.params.ParameterizedTest;
 import org.junit.jupiter.params.provider.CsvSource;
@@ -33,6 +34,7 @@ class PersonalInfoMaskerTest {
             "면허 11-12-123456-01; 면허 [운전면허번호]",
             "여권 M12345678; 여권 [여권번호]"
     })
+    @DisplayName("형식이 있는 개인정보를 가린다")
     void masksFormattedPersonalInfo(String text, String expected) {
         assertEquals(expected, masker.mask(text));
     }
@@ -47,11 +49,13 @@ class PersonalInfoMaskerTest {
             "우리 매출은 2026-12-01 기준 100-200개",
             "품번 M12345678"
     })
+    @DisplayName("금액, 날짜, 문서 번호는 가리지 않는다")
     void keepsOtherValues(String text) {
         assertEquals(text, masker.mask(text));
     }
 
     @Test
+    @DisplayName("숫자만 남은 칸은 표의 제목 줄을 보고 가린다")
     void usesTableHeaderForPlainNumbers() {
         // 엑셀 숫자 칸은 앞의 0이 빠진다
         var row = new Segment("한빛상사 | 1012345678 | 12345678901 | 1200000000", "거래처 | 연락처 | 계좌번호 | 금액",
@@ -60,6 +64,7 @@ class PersonalInfoMaskerTest {
     }
 
     @Test
+    @DisplayName("안 보이는 글자나 전각 숫자가 섞여도 가린다")
     void hiddenAndFullWidthCharactersDoNotHidePersonalInfo() {
         assertEquals("[전화번호]", masker.mask(ExtractedText.clean("０１０－1234-\u200b5678")));
         assertEquals("[전화번호]", masker.mask(ExtractedText.clean("010\u00a01234\u20115678")));
