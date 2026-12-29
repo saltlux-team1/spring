@@ -28,21 +28,19 @@ import static com.nagalge.global.exception.ErrorCode.*;
 @RequiredArgsConstructor
 public class ApprovalService {
 
-    private static final String REQUESTED = "requested";
-    private static final String APPROVED = "approved";
+    private static final String HANDOVER_APPROVED = "approved";     // 건의 상태. 승인 요청의 상태와 다르다
+    private static final String ALREADY_DONE = "already_done";
     private static final int FIRST_VERSION = 1;
     private static final ZoneOffset KST = ZoneOffset.ofHours(9);
 
     private final Sessions sessions;
-    private final HandoverRepository handovers;
+    private final HandoverRepository handoverRepository;
     private final HandoverService handoverService;
-    private final ApprovalRequestRepository approvalRequests;
-    private final ApprovalGraphService approvalGraph;
-    private final TransactionTemplate transactions;
+    private final ApprovalRequestRepository approvalRequestRepository;
+    private final ApprovalGraphService approvalGraphService;
+    private final TransactionTemplate transactionTemplate;
 
-    // 그래프에 넣을 내용. 이미 결정된 요청이면 content가 null
-    private record Ready(Scope scope, String content) {}
-
+    /** API-036 승인 */
     public Approved approve(String token, String handoverId, String requestId, UUID key) {
         if (token == null) throw new BusinessException(UNAUTHENTICATED);
 
@@ -50,45 +48,56 @@ public class ApprovalService {
         long approvalId = Sessions.parseId(requestId);
 
         // 첫 번째 트랜잭션: 권한과 상태 확인, 요청본 내용 읽기
-        Ready ready = transactions.execute(status -> check(token, handoverId, approvalId));
+        ApprovalTarget target = transactionTemplate.execute(
+                status -> findApprovalTarget(token, handoverId, approvalId));
 
         // 새로 승인할 것이 없으면 그래프를 만들지 않고 결과만 돌려준다
-        if (ready.content() == null)
-            return transactions.execute(status -> saveOnce(token, handoverId, requestId, key, ready.scope(), null));
+        if (target.content() == null) {
+            return transactionTemplate.execute(
+                    status -> saveOnce(token, handoverId, requestId, key, target.scope(), null));
+        }
 
         // 그래프와 승인본을 이어 주는 번호. 시도할 때마다 새로 만들어 다른 요청의 그래프와 섞이지 않는다
         UUID revision = UUID.randomUUID();
         try {
             // 잠금 없이 그래프를 비공개로 저장
-            approvalGraph.prepare(ready.scope(), revision, ready.content());
+            approvalGraphService.prepare(target.scope(), revision, target.content());
 
             // 두 번째 트랜잭션: 건을 잠그고 다시 확인한 뒤, 승인을 저장하고 그래프 공개
-            return transactions.execute(status -> saveOnce(token, handoverId, requestId, key, ready.scope(), revision));
+            return transactionTemplate.execute(
+                    status -> saveOnce(token, handoverId, requestId, key, target.scope(), revision));
         } finally {
-            // 공개 안 된 그래프 삭제. 성공하면 지울게 없음
-            approvalGraph.discardUnpublished(ready.scope(), revision);
+            // 공개하지 않은 그래프만 지운다. 승인에 성공했으면 지울 것이 없다
+            approvalGraphService.discardUnpublished(target.scope(), revision);
         }
     }
 
     // 승인할 수 있는 요청인지 확인하고 그래프에 넣을 내용을 읽는다. 저장은 하지 않는다
-    private Ready check(String token, String handoverId, long approvalId) {
+    private ApprovalTarget findApprovalTarget(String token, String handoverId, long approvalId) {
         Member member = sessions.current(token);
         Handover handover = findOwned(handoverId, member);
         ApprovalRequest request = findRequest(handover, approvalId);
         Scope scope = new Scope(handover.company.id(), handover.id());
 
-        if (!REQUESTED.equals(request.getStatus())) return new Ready(scope, null);
+        if (!ApprovalRequest.REQUESTED.equals(request.getStatus())) return new ApprovalTarget(scope, null);
 
         checkSelfApproval(member, handover, request);
 
-        return new Ready(scope, approvalRequests.findContent(approvalId));
+        return new ApprovalTarget(scope, approvalRequestRepository.findContent(approvalId));
     }
 
     // 건을 잠그고 승인을 저장한다. 같은 요청 키로 다시 오면 저장해 둔 처음 응답을 준다
-    private Approved saveOnce(String token, String handoverId, String requestId, UUID key, Scope scope, UUID revision) {
+    private Approved saveOnce(
+            String token,
+            String handoverId,
+            String requestId,
+            UUID key,
+            Scope scope,
+            UUID revision       // 새로 승인할 것이 없으면 null
+    ) {
         // 그래프를 저장하는 동안 들어온 철회는 이미 저장돼 있어 아래 상태 확인에서 걸린다.
         // 여기부터 커밋까지는 건을 잠가 철회·종료가 끼어들지 못하게 한다. 건을 회원보다 먼저 잠근다
-        handovers.lockHandover(Sessions.parseId(handoverId));
+        handoverRepository.lockHandover(Sessions.parseId(handoverId));
 
         Member member = sessions.current(token);
         Handover handover = findOwned(handoverId, member);
@@ -107,50 +116,50 @@ public class ApprovalService {
         ApprovalRequest request = findRequest(handover, approvalId);
 
         // 그래프를 저장하는 동안 상태가 바뀌었을 수 있어 다시 확인한다
-        if (APPROVED.equals(request.getStatus())) return result(handover, "already_done");
-        if (!REQUESTED.equals(request.getStatus())) throw new BusinessException(ALREADY_CHANGED);
+        if (ApprovalRequest.APPROVED.equals(request.getStatus())) return toApproved(handover, ALREADY_DONE);
+        if (!ApprovalRequest.REQUESTED.equals(request.getStatus())) throw new BusinessException(ALREADY_CHANGED);
 
         checkSelfApproval(member, handover, request);
 
         // 건 상태, 최초 승인일, 기한, 감사 기록, 공개 알림
-        handoverService.review(member, handover.id(), APPROVED);
+        handoverService.review(member, handover.id(), HANDOVER_APPROVED);
 
         // 요청을 승인으로 바꾸고, 요청본 내용으로 승인본 v1을 만든다
         request.approve(Long.valueOf(member.id()), handover.approved);
-        approvalRequests.createFirstDocument(request.getId(), revision, handover.approved);
+        approvalRequestRepository.createFirstDocument(request.getId(), revision, handover.approved);
 
         // 공개에 실패하면 승인도 저장하지 않도록 커밋 직전에 공개한다
-        approvalGraph.publish(scope, revision);
+        approvalGraphService.publish(scope, revision);
 
-        return result(handover, null);
+        return toApproved(handover, null);
     }
 
     private ApprovalRequest findRequest(Handover handover, long approvalId) {
 
-        return approvalRequests
+        return approvalRequestRepository
                 .findByIdAndHandoverId(approvalId, Long.valueOf(handover.id()))
                 .orElseThrow(() -> new BusinessException(NOT_FOUND));
     }
 
     // 직접 작성으로 전환한 건만 자기가 쓴 글을 승인할 수 있다
     private static void checkSelfApproval(Member member, Handover handover, ApprovalRequest request) {
-        if (!handover.direct() && Long.valueOf(member.id()).equals(request.getRequestedBy()))
-            throw new BusinessException(SELF_APPROVAL_FORBIDDEN);
+        boolean ownWriting = Long.valueOf(member.id()).equals(request.getRequestedBy());
+        if (ownWriting && !handover.direct()) throw new BusinessException(SELF_APPROVAL_FORBIDDEN);
     }
 
     // 건이 없거나 볼 수 없으면 404, 볼 수 있지만 C가 아니면 403
     private Handover findOwned(String handoverId, Member member) {
-        Handover handover = handovers.find(handoverId);
+        Handover handover = handoverRepository.find(handoverId);
 
-        if (handover == null || !handover.active(sessions.now()) || handover.role(member) == null)
+        if (handover == null || !handover.active(sessions.now()) || handover.role(member) == null) {
             throw new BusinessException(NOT_FOUND);
-
+        }
         if (!handover.owner().equals(member)) throw new BusinessException(FORBIDDEN);
 
         return handover;
     }
 
-    private Approved result(Handover handover, String notice) {
+    private static Approved toApproved(Handover handover, String notice) {
 
         return new Approved(
                 handover.id(),
@@ -160,4 +169,7 @@ public class ApprovalService {
                 handover.direct(),
                 notice);
     }
+
+    // 승인할 요청의 회사·건 번호와 그래프에 넣을 내용. 이미 결정된 요청이면 content가 null
+    private record ApprovalTarget(Scope scope, String content) {}
 }

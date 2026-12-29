@@ -14,7 +14,7 @@ import java.util.UUID;
 @Repository
 public interface ApprovalRequestRepository extends JpaRepository<ApprovalRequest, Long> {
 
-    // 가장 최근 반려 1건 (status = "rejected", 요청 번호가 가장 큰 것)
+    // 이 상태인 승인 요청 중 가장 최근 1건 (요청 번호가 가장 큰 것)
     Optional<ApprovalRequest> findFirstByHandoverIdAndStatusOrderByRequestNoDesc(Long handoverId, String status);
 
     // 이 건의 승인 요청 1건
