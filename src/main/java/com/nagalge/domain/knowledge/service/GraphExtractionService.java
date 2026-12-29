@@ -1,5 +1,7 @@
 package com.nagalge.domain.knowledge.service;
 
+import com.nagalge.domain.material.service.MaterialProcessException;
+
 import java.net.URI;
 import java.net.http.HttpClient;
 import java.time.Duration;

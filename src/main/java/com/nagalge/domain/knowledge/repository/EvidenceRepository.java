@@ -1,6 +1,6 @@
 package com.nagalge.domain.knowledge.repository;
 
-import com.nagalge.domain.knowledge.entity.Chunk;
+import com.nagalge.domain.material.entity.Chunk;
 import org.springframework.data.jpa.repository.JpaRepository;
 import org.springframework.data.jpa.repository.Query;
 import org.springframework.data.repository.query.Param;
