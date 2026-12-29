@@ -4,6 +4,7 @@ import com.nagalge.domain.handover.entity.HandoverMetric;
 import org.springframework.data.jpa.repository.*;
 
 import java.time.OffsetDateTime;
+import java.util.List;
 
 public interface HandoverMetricRepository extends JpaRepository<HandoverMetric, Long> {
     HandoverMetric findByHandoverId(String handoverId);
@@ -25,4 +26,19 @@ public interface HandoverMetricRepository extends JpaRepository<HandoverMetric, 
             from handovers h where h.company_id = :companyId and h.id = :handoverId
             """, nativeQuery = true)
     int capture(long companyId, long handoverId, OffsetDateTime closedAt);
+
+    // JOB-14: 종료한 지 1년 지난 숫자가 있는 회사
+    @Query(value = """
+            select distinct company_id from handover_metrics where closed_at <= now() - interval '1 year'
+            """, nativeQuery = true)
+    List<Long> findCompanyIdsWithExpired();
+
+    @Modifying
+    @Query(value = """
+            delete from handover_metrics where id in (
+                select id from handover_metrics
+                where company_id = :companyId and closed_at <= now() - interval '1 year'
+                order by closed_at limit :limit for update skip locked)
+            """, nativeQuery = true)
+    int deleteExpired(long companyId, int limit);
 }

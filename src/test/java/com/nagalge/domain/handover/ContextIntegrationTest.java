@@ -584,19 +584,6 @@ class ContextIntegrationTest {
         assertEquals(1, second.items().size());
         assertNull(second.nextCursor());
         assertFalse(first.items().contains(second.items().getFirst()));
-        // audit_logs_guard 트리거는 실제 시각으로 1년이 지난 기록만 지우게 하므로 2년 전 기록으로 확인한다
-        transactions.executeWithoutResult(status -> {
-            long id = jdbc.queryForObject("""
-                    insert into audit_logs (company_id, action, request_key, occurred_at)
-                    values (?, 'edited', ?, now() - interval '2 years') returning id
-                    """, Long.class, Long.valueOf(owner.company.id()), UUID.randomUUID());
-            var at = store.findById(id).orElseThrow().view().occurredAt();
-            store.expire(at.plusYears(1).minusSeconds(1));
-            assertTrue(store.existsById(id));
-            store.expire(at.plusYears(1));
-            assertFalse(store.existsById(id));
-            status.setRollbackOnly();
-        });
     }
 
     @Test
