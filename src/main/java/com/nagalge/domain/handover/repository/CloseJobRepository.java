@@ -98,7 +98,8 @@ public class CloseJobRepository {
     // 종료한 건에서 기다리거나 돌던 작업을 멈춘다. 실행권을 비워 늦게 끝난 결과도 저장되지 않는다
     public void stopOthers(long companyId, long handoverId) {
         jdbcClient.sql("""
-                        update jobs set status = 'stopped', finished_at = now(), lease_token = null, lease_expires_at = null
+                        update jobs
+                        set status = 'stopped', finished_at = now(), lease_token = null, lease_expires_at = null
                         where company_id = :companyId and handover_id = :handoverId
                           and kind <> 'close' and finished_at is null
                         """)
