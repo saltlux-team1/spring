@@ -1,6 +1,6 @@
 package com.nagalge.domain.material.service;
 
-import com.nagalge.domain.knowledge.entity.Chunk;
+import com.nagalge.domain.evidence.entity.Chunk;
 import com.nagalge.domain.knowledge.service.GraphPersistenceService.MaterialSource;
 import com.nagalge.domain.material.entity.HandoverMaterial;
 import com.nagalge.domain.material.exception.MaterialProcessException;
