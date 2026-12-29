@@ -2,8 +2,8 @@ package com.nagalge.domain.document.service;
 
 import com.nagalge.domain.document.repository.DraftJobRepository;
 import com.nagalge.domain.document.repository.DraftJobRepository.ClaimedDraftJob;
-import com.nagalge.domain.document.service.DraftAiClient.DraftAnswer;
-import com.nagalge.domain.document.service.DraftAiClient.DraftResponse;
+import com.nagalge.domain.document.dto.DraftAiDto.DraftAnswer;
+import com.nagalge.domain.document.dto.DraftAiDto.WrittenDraft;
 import com.nagalge.domain.document.service.DraftJobWorker.DraftRun;
 import org.junit.jupiter.api.Test;
 import org.springframework.beans.factory.annotation.Autowired;
@@ -97,6 +97,6 @@ class DraftResultVerificationTest {
     }
 
     private DraftRun run(ClaimedDraftJob job, DraftAnswer... answers) {
-        return new DraftRun(job, new DraftResponse("verification", List.of(answers), List.of(), List.of()));
+        return new DraftRun(job, new WrittenDraft("verification", List.of(answers), List.of(), List.of()));
     }
 }

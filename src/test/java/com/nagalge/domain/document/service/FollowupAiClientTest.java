@@ -1,8 +1,8 @@
 package com.nagalge.domain.document.service;
 
-import com.nagalge.domain.document.service.FollowupAiClient.EmptyItem;
-import com.nagalge.domain.document.service.FollowupAiClient.FollowupRequest;
-import com.nagalge.domain.document.service.FollowupAiClient.Scope;
+import com.nagalge.domain.document.dto.FollowupAiDto.EmptyItem;
+import com.nagalge.domain.document.dto.FollowupAiDto.PlanFollowups;
+import com.nagalge.domain.document.dto.FollowupAiDto.Scope;
 import com.nagalge.global.security.InternalServiceTokenFilter;
 import com.nagalge.global.security.RunScope;
 import com.nagalge.global.security.RunScopes;
@@ -46,7 +46,7 @@ class FollowupAiClientTest {
         try {
             var client = new FollowupAiClient("http://127.0.0.1:" + server.getAddress().getPort(),
                     "test-backend-token", Duration.ofSeconds(3), runScopes);
-            var request = new FollowupRequest(new Scope("17", "42"),
+            var request = new PlanFollowups(new Scope("17", "42"),
                     List.of(new EmptyItem("101", "801", "정산 담당자"), new EmptyItem("102", "802", "거래처 단가")),
                     null, List.of());
 

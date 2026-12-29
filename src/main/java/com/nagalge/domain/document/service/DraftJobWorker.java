@@ -1,15 +1,15 @@
 package com.nagalge.domain.document.service;
 
+import com.nagalge.domain.document.dto.DraftAiDto.ConfirmedValue;
+import com.nagalge.domain.document.dto.DraftAiDto.Question;
+import com.nagalge.domain.document.dto.DraftAiDto.Scope;
+import com.nagalge.domain.document.dto.DraftAiDto.WriteDraft;
+import com.nagalge.domain.document.dto.DraftAiDto.WrittenDraft;
 import com.nagalge.domain.document.repository.DraftJobRepository;
 import com.nagalge.domain.document.repository.DraftJobRepository.ClaimedDraftJob;
-import com.nagalge.domain.document.service.DraftAiClient.ConfirmedValue;
-import com.nagalge.domain.document.service.DraftAiClient.DraftRequest;
-import com.nagalge.domain.document.service.DraftAiClient.DraftResponse;
-import com.nagalge.domain.document.service.DraftAiClient.Question;
-import com.nagalge.domain.document.service.DraftAiClient.Scope;
 import lombok.RequiredArgsConstructor;
 import org.springframework.boot.autoconfigure.condition.ConditionalOnProperty;
-import org.springframework.jdbc.core.simple.JdbcClient;
+import org.springframework.http.HttpStatusCode;
 import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Propagation;
 import org.springframework.transaction.annotation.Transactional;
@@ -23,74 +23,89 @@ import java.time.Duration;
 import java.util.List;
 import java.util.Optional;
 
+/** JOB-06 초안작성작업 실행. 저장은 DraftResultService가 한다 */
 @Service
 @RequiredArgsConstructor
 @ConditionalOnProperty(name = "nagalge.ai.draft-enabled", havingValue = "true")
 public class DraftJobWorker {
-    private final DraftJobRepository jobs;
-    private final JdbcClient jdbc;
-    private final ObjectMapper json;
-    private final DraftAiClient ai;
 
-    /** 초안작성작업 한 건을 가져와 IAPI-004를 호출하고, 저장에 필요한 실행 정보와 응답을 돌려준다. */
+    private static final String INPUT_UNAVAILABLE = "DRAFT_INPUT_UNAVAILABLE";
+    private static final String INPUT_INVALID = "DRAFT_INPUT_INVALID";
+    private static final String AI_HTTP_PREFIX = "IAPI_004_HTTP_";
+    private static final String AI_UNAVAILABLE = "IAPI_004_UNAVAILABLE";
+    private static final String AI_RESPONSE_INVALID = "IAPI_004_RESPONSE_INVALID";
+    private static final int REQUEST_TIMEOUT = 408;
+    private static final int TOO_MANY_REQUESTS = 429;
+
+    private final DraftJobRepository draftJobRepository;
+    private final ObjectMapper objectMapper;
+    private final DraftAiClient draftAiClient;
+
+    /** 초안작성작업 한 건을 가져와 IAPI-004를 호출하고, 저장에 필요한 실행 정보와 응답을 돌려준다 */
+    // AI 응답을 기다리는 동안 DB 연결을 잡지 않게 트랜잭션 밖에서 실행한다
     @Transactional(propagation = Propagation.NOT_SUPPORTED)
     public Optional<DraftRun> runNext(Duration leaseDuration) {
-        return jobs.claimNext(leaseDuration).flatMap(this::run);
+        return draftJobRepository.claimNext(leaseDuration).flatMap(this::run);
     }
 
     private Optional<DraftRun> run(ClaimedDraftJob job) {
-        var payload = jdbc.sql("""
-                        select j.payload::text from jobs j
-                        join handovers h on h.company_id = j.company_id and h.id = j.handover_id
-                        where j.id = :jobId and j.company_id = :companyId and j.handover_id = :handoverId
-                          and j.round_key = :roundKey and j.kind = 'draft' and j.status = 'running'
-                          and j.lease_token = :leaseToken and j.lease_expires_at > clock_timestamp()
-                          and h.status = 'drafting'
-                        """)
-                .param("jobId", job.id())
-                .param("companyId", job.companyId())
-                .param("handoverId", job.handoverId())
-                .param("roundKey", job.roundKey())
-                .param("leaseToken", job.leaseToken())
-                .query(String.class)
-                .optional();
+        Optional<String> payload = draftJobRepository.findPayload(job);
+        if (payload.isEmpty()) return fail(job, INPUT_UNAVAILABLE, false);
 
-        if (payload.isEmpty()) {
-            jobs.recordFailure(job.id(), job.leaseToken(), "DRAFT_INPUT_UNAVAILABLE", false);
-            return Optional.empty();
-        }
+        Optional<DraftInput> input = readInput(payload.get());
+        if (input.isEmpty()) return fail(job, INPUT_INVALID, false);
 
-        DraftInput input;
+        return writeDraft(job, input.get());
+    }
+
+    // 저장된 입력을 읽을 수 없거나 목록이 빠져 있으면 비어 있다
+    private Optional<DraftInput> readInput(String payload) {
         try {
-            input = json.readValue(payload.get(), DraftInput.class);
-        } catch (JacksonException ex) {
-            jobs.recordFailure(job.id(), job.leaseToken(), "DRAFT_INPUT_INVALID", false);
+            return Optional.ofNullable(objectMapper.readValue(payload, DraftInput.class))
+                    .filter(input -> input.questions() != null && input.confirmedValues() != null);
+        } catch (JacksonException e) {
             return Optional.empty();
         }
-        if (input == null || input.questions() == null || input.confirmedValues() == null) {
-            jobs.recordFailure(job.id(), job.leaseToken(), "DRAFT_INPUT_INVALID", false);
-            return Optional.empty();
-        }
+    }
 
+    private Optional<DraftRun> writeDraft(ClaimedDraftJob job, DraftInput input) {
         var scope = new Scope(Long.toString(job.companyId()), Long.toString(job.handoverId()));
-        var request = new DraftRequest(scope, input.questions(), input.confirmedValues());
+        var request = new WriteDraft(scope, input.questions(), input.confirmedValues());
         String traceId = "draft-" + job.id() + "-" + job.attempts();
+
         try {
-            return Optional.of(new DraftRun(job, ai.writeDraft(request, traceId)));
-        } catch (RestClientResponseException ex) {
-            int status = ex.getStatusCode().value();
-            boolean retryable = status == 408 || status == 429 || ex.getStatusCode().is5xxServerError();
-            jobs.recordFailure(job.id(), job.leaseToken(), "IAPI_004_HTTP_" + status, retryable);
-        } catch (ResourceAccessException ex) {
-            jobs.recordFailure(job.id(), job.leaseToken(), "IAPI_004_UNAVAILABLE", true);
-        } catch (RestClientException | IllegalStateException ex) {
-            jobs.recordFailure(job.id(), job.leaseToken(), "IAPI_004_RESPONSE_INVALID", false);
+            return Optional.of(new DraftRun(job, draftAiClient.writeDraft(request, traceId)));
+        } catch (RestClientResponseException e) {
+            return fail(job, AI_HTTP_PREFIX + e.getStatusCode().value(), isRetryable(e.getStatusCode()));
+        } catch (ResourceAccessException e) {
+            return fail(job, AI_UNAVAILABLE, true);
+        } catch (RestClientException | IllegalStateException e) {
+            return fail(job, AI_RESPONSE_INVALID, false);
         }
+    }
+
+    private Optional<DraftRun> fail(ClaimedDraftJob job, String errorCode, boolean retryable) {
+        draftJobRepository.recordFailure(job.id(), job.leaseToken(), errorCode, retryable);
+
         return Optional.empty();
     }
 
-    /** 초안작성작업을 등록할 때 해당 처리 회차의 입력으로 저장할 내용이다. */
-    public record DraftInput(List<Question> questions, List<ConfirmedValue> confirmedValues) {}
+    // 잠시 뒤 다시 부르면 될 수 있는 오류인지
+    private static boolean isRetryable(HttpStatusCode status) {
+        return status.value() == REQUEST_TIMEOUT
+                || status.value() == TOO_MANY_REQUESTS
+                || status.is5xxServerError();
+    }
 
-    public record DraftRun(ClaimedDraftJob job, DraftResponse response) {}
+    /** 초안작성작업을 등록할 때 해당 처리 회차의 입력으로 저장할 내용이다 */
+    public record DraftInput(
+            List<Question> questions,
+            List<ConfirmedValue> confirmedValues
+    ) {}
+
+    /** AI 응답을 받은 작업 */
+    public record DraftRun(
+            ClaimedDraftJob job,
+            WrittenDraft response
+    ) {}
 }

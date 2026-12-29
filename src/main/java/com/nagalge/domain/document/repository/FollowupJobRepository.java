@@ -8,6 +8,7 @@ import java.time.Duration;
 import java.util.Optional;
 import java.util.UUID;
 
+/** JOB-07 보완질문작업의 등록, 실행권, 결과 상태 */
 @Repository
 @RequiredArgsConstructor
 public class FollowupJobRepository {
@@ -15,24 +16,24 @@ public class FollowupJobRepository {
     private static final int MAX_ATTEMPTS = 3;
     private static final String REJECTION_TARGET = "approval_request";
 
-    private final JdbcClient jdbc;
+    private final JdbcClient jdbcClient;
 
-    /** 1. 빈 필수 항목을 처리할 보완질문작업을 등록한다. 대상 항목은 실행할 때 조회한다. */
+    /** 빈 필수 항목을 처리할 보완질문작업을 등록한다. 대상 항목은 실행할 때 조회한다. */
     public boolean enqueueForEmptyItems(long companyId, long handoverId, UUID roundKey) {
-        // dedupekey: 같은 처리 회차에는 빈 항목 보완질문작업을 한 번만 등록한다.
+        // 같은 처리 회차에는 빈 항목 보완질문작업을 한 번만 등록한다.
         String dedupeKey = "followup:" + companyId + ":" + handoverId + ":empty:" + roundKey;
         return enqueue(companyId, handoverId, roundKey, null, dedupeKey);
     }
 
-    /** 2. 반려본 한 건을 처리할 보완질문작업을 등록한다. 반려 사유와 작성 항목은 실행할 때 조회한다. */
+    /** 반려본 한 건을 처리할 보완질문작업을 등록한다. 반려 사유와 작성 항목은 실행할 때 조회한다. */
     public boolean enqueueForRejection(long companyId, long handoverId, long approvalRequestId) {
-        // dedupekey: 같은 반려본에는 보완질문작업을 한 번만 등록한다.
+        // 같은 반려본에는 보완질문작업을 한 번만 등록한다.
         String dedupeKey = "followup:" + companyId + ":" + handoverId + ":rejection:" + approvalRequestId;
         return enqueue(companyId, handoverId, UUID.randomUUID(), approvalRequestId, dedupeKey);
     }
 
     private boolean enqueue(long companyId, long handoverId, UUID roundKey, Long approvalRequestId, String dedupeKey) {
-        return jdbc.sql("""
+        return jdbcClient.sql("""
                         insert into jobs (company_id, handover_id, kind, status, target_type, target_id,
                                           round_key, dedupe_key)
                         values (:companyId, :handoverId, 'followup', 'waiting', cast(:targetType as text),
@@ -56,7 +57,7 @@ public class FollowupJobRepository {
         }
 
         UUID leaseToken = UUID.randomUUID();
-        return jdbc.sql("""
+        return jdbcClient.sql("""
                         with expired_job as (
                             select id from jobs
                             where kind = 'followup' and status = 'running' and finished_at is null
@@ -104,7 +105,7 @@ public class FollowupJobRepository {
 
     /** 현재 실행권을 가진 실행기만 작업을 성공으로 마칠 수 있다. */
     public boolean markSucceeded(long jobId, UUID leaseToken) {
-        return jdbc.sql("""
+        return jdbcClient.sql("""
                         update jobs
                         set status = 'succeeded', finished_at = statement_timestamp(),
                             error_code = null, lease_token = null, lease_expires_at = null
@@ -119,7 +120,7 @@ public class FollowupJobRepository {
 
     /** 일시 오류는 총 세 번까지 시도하고, 그 외에는 작업을 실패로 마친다. */
     public boolean recordFailure(long jobId, UUID leaseToken, String errorCode, boolean retryable) {
-        return jdbc.sql("""
+        return jdbcClient.sql("""
                         update jobs
                         set status = case when :retryable and attempts < :maxAttempts then 'waiting' else 'failed' end,
                             run_at = case
@@ -144,7 +145,13 @@ public class FollowupJobRepository {
                 .update() == 1;
     }
 
-    /** approvalRequestId가 null이면 빈 항목, 값이 있으면 해당 반려본을 처리하는 작업이다. */
-    public record ClaimedFollowupJob(long id, long companyId, long handoverId, Long approvalRequestId,
-                                     int attempts, UUID leaseToken) {}
+    /** 실행권을 얻은 작업 */
+    public record ClaimedFollowupJob(
+            long id,
+            long companyId,
+            long handoverId,
+            Long approvalRequestId,         // 빈 항목을 처리하는 작업이면 null, 반려본을 처리하면 그 번호
+            int attempts,
+            UUID leaseToken
+    ) {}
 }

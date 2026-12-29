@@ -2,8 +2,8 @@ package com.nagalge.domain.document.service;
 
 import com.nagalge.domain.document.repository.FollowupItemRepository;
 import com.nagalge.domain.document.repository.FollowupJobRepository;
-import com.nagalge.domain.document.service.FollowupAiClient.FollowupResponse;
-import com.nagalge.domain.document.service.FollowupAiClient.FollowupResult;
+import com.nagalge.domain.document.dto.FollowupAiDto.PlannedFollowups;
+import com.nagalge.domain.document.dto.FollowupAiDto.FollowupResult;
 import com.nagalge.domain.document.service.FollowupJobWorker.FollowupRun;
 import com.nagalge.domain.document.service.FollowupResultService.RejectedFollowupResult;
 import org.junit.jupiter.api.AfterEach;
@@ -202,7 +202,7 @@ class FollowupResultVerificationTest {
                 List.of(new FollowupResult("" + first, "fill", "매월 25일", List.of(), null)),
                 List.of(new FollowupResult("" + first, "hold", null, null, null)))) {
             var run = new FollowupRun(claimed.job(), claimed.targets(),
-                    new FollowupResponse("verification", bad, List.of(), List.of()));
+                    new PlannedFollowups("verification", bad, List.of(), List.of()));
             assertThrows(RejectedFollowupResult.class, () -> results.save(run));
         }
         assertEquals("", text("content", first));
@@ -220,7 +220,7 @@ class FollowupResultVerificationTest {
         var job = jobs.claimNext(Duration.ofMinutes(2)).orElseThrow();
         assertEquals(handover, job.handoverId());
         return new FollowupRun(job, items.findItems(company, handover),
-                new FollowupResponse("verification", List.of(answers), List.of(), List.of()));
+                new PlannedFollowups("verification", List.of(answers), List.of(), List.of()));
     }
 
     private FollowupResult fill(long item, String content, long chunkId) {
