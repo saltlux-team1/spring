@@ -1,4 +1,4 @@
-package com.nagalge.domain.material.service;
+package com.nagalge.domain.material.service.storage;
 
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.io.TempDir;
@@ -13,12 +13,12 @@ import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertSame;
 import static org.junit.jupiter.api.Assertions.assertThrows;
 
-class LocalMaterialStorageTest {
+class MaterialStorageTest {
     @TempDir Path root;
 
     @Test
     void removesPartialFileWhenCopyFails() throws IOException {
-        var storage = new LocalMaterialStorage(root.toString());
+        var storage = new MaterialStorage(root.toString());
         var failure = new IOException("원본 읽기 실패");
         var content = new InputStream() {
             private boolean deliveredFirstByte;
