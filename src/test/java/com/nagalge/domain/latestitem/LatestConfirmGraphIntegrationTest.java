@@ -78,6 +78,7 @@ class LatestConfirmGraphIntegrationTest {
     void cleanUp() {
         driver.executableQuery("match (node {companyId: $companyId}) detach delete node")
                 .withParameters(Map.of("companyId", Long.toString(company))).execute();
+        jdbc.update("delete from handovers where company_id = ? and id = ?", company, handover);
     }
 
     @Test
@@ -97,6 +98,70 @@ class LatestConfirmGraphIntegrationTest {
         assertEquals(1, latest.previous().size());
         assertEquals(1, jdbc.queryForObject("select count(*) from jobs where handover_id = ? and kind = 'draft'",
                 Integer.class, handover));
+    }
+
+    @Test
+    @DisplayName("다시 확정하면 그래프 반영 후 보완 질문만 같은 회차에 한 번 등록한다")
+    void registersOneFollowupAfterReconfirming() {
+        long jobId = queueReconfirmation();
+        assertEquals(0, followups(jobId));
+
+        assertTrue(draftGraphJobWorker.runNext());
+        assertEquals("succeeded", jobStatus(jobId));
+        assertEquals("매월 15일", graphDraftUpdateService.findLatest(scope, Long.toString(item))
+                .orElseThrow().latest().value());
+        assertEquals(1, followups(jobId));
+
+        jdbc.update("update jobs set status = 'waiting', finished_at = null, run_at = now() where id = ?", jobId);
+        assertTrue(draftGraphJobWorker.runNext());
+        assertEquals(1, followups(jobId));
+        assertEquals(1, jdbc.queryForObject("select count(*) from jobs where handover_id = ? and kind = 'draft'",
+                Integer.class, handover));
+    }
+
+    @Test
+    @DisplayName("다시 확정한 자료가 그래프에서 사라졌으면 보완 질문을 등록하지 않는다")
+    void skipsFollowupWhenReconfirmationFails() {
+        long jobId = queueReconfirmation();
+        driver.executableQuery("""
+                MATCH (fact:DraftFact {companyId: $companyId, handoverId: $handoverId, value: '매월 15일'})
+                DETACH DELETE fact
+                """).withParameters(Map.of("companyId", scope.companyId(), "handoverId", scope.handoverId()))
+                .execute();
+
+        assertTrue(draftGraphJobWorker.runNext());
+        assertEquals("failed", jobStatus(jobId));
+        assertEquals(0, followups(jobId));
+        assertEquals("매월 10일", graphDraftUpdateService.findLatest(scope, Long.toString(item))
+                .orElseThrow().latest().value());
+    }
+
+    private long queueReconfirmation() {
+        long previous = saveCandidate("매월 10일", LocalDate.of(2026, 9, 10));
+        long selected = saveCandidate("매월 15일", LocalDate.of(2026, 11, 15));
+        confirm(previous);
+        assertTrue(draftGraphJobWorker.runNext());
+        jdbc.update("""
+                update latest_items set status = 'reconfirm', confirmed_at = null, confirmed_by = null where id = ?
+                """, item);
+        return confirm(selected);
+    }
+
+    private long confirm(long candidateId) {
+        var result = latestItemService.confirm(Long.toString(member), Long.toString(handover), UUID.randomUUID(),
+                new Confirm(List.of(new Selection(Long.toString(item), Long.toString(candidateId)))));
+        return Long.parseLong(result.jobId());
+    }
+
+    private String jobStatus(long jobId) {
+        return jdbc.queryForObject("select status from jobs where id = ?", String.class, jobId);
+    }
+
+    private int followups(long graphJobId) {
+        return jdbc.queryForObject("""
+                select count(*) from jobs
+                where handover_id = ? and kind = 'followup' and round_key = (select round_key from jobs where id = ?)
+                """, Integer.class, handover, graphJobId);
     }
 
     private long saveCandidate(String value, LocalDate decidedOn) {
