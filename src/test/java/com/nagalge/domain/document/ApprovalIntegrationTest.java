@@ -4,6 +4,7 @@ import static org.hamcrest.Matchers.endsWith;
 import static org.junit.jupiter.api.Assertions.*;
 import static org.mockito.ArgumentMatchers.*;
 import static org.mockito.Mockito.*;
+import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.get;
 import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.post;
 import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.*;
 
@@ -21,6 +22,7 @@ import com.nagalge.domain.knowledge.dto.GraphExtractionRequest.Scope;
 import com.nagalge.domain.knowledge.service.GraphApprovalService;
 import com.nagalge.global.exception.BusinessException;
 import com.nagalge.global.exception.ErrorCode;
+import jakarta.persistence.EntityManager;
 import jakarta.servlet.http.Cookie;
 import org.junit.jupiter.api.*;
 import org.junit.jupiter.api.condition.EnabledIfEnvironmentVariable;
@@ -35,6 +37,7 @@ import org.springframework.test.context.bean.override.mockito.MockitoSpyBean;
 import org.springframework.test.web.servlet.MockMvc;
 import org.springframework.test.web.servlet.ResultActions;
 import org.springframework.test.web.servlet.request.MockHttpServletRequestBuilder;
+import org.springframework.transaction.annotation.Transactional;
 import org.springframework.transaction.support.TransactionTemplate;
 import tools.jackson.databind.ObjectMapper;
 
@@ -64,6 +67,7 @@ class ApprovalIntegrationTest {
     @Autowired CompanyRepository companies;
     @Autowired HandoverRepository handovers;
     @Autowired TransactionTemplate transactions;
+    @Autowired EntityManager entityManager;
     @MockitoSpyBean AuditService audit;
     @MockitoSpyBean GraphApprovalService graph;
 
@@ -337,6 +341,33 @@ class ApprovalIntegrationTest {
         assertNotApproved();
     }
 
+    // 평가 전용 건은 DB에 하나뿐이고 지울 수 없어 끝나면 되돌린다
+    @Test
+    @Transactional
+    @DisplayName("평가 전용 건은 종료일과 삭제 예고 없이 승인하고 종료할 수 없다")
+    void approvesEvaluationHandoverWithoutCloseDate() throws Exception {
+        long evaluation = evaluationHandover();
+        long evaluationRequest = request(evaluation, 1, "requested", supervisor);
+
+        approve(cookie, evaluation, evaluationRequest, UUID.randomUUID())
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$.handoverStatus").value("approved"));
+        // 테스트가 트랜잭션 안에서 돌므로 DB 제약은 직접 반영해야 검사된다
+        entityManager.flush();
+
+        assertEquals(1, count("handovers where status = 'approved' and first_approved_at is not null"
+                + " and close_due_at is null and id = " + evaluation));
+        assertEquals(1, count("handover_documents where handover_id = " + evaluation));
+        assertEquals(0, count("notifications where kind = 'deletion_notice'"));
+
+        mvc.perform(get("/api/v1/handovers/{id}", evaluation).cookie(cookie))
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$.handover.status").value("approved"))
+                .andExpect(jsonPath("$.closeDeclaration").doesNotExist());
+        expect(mvc.perform(post("/api/v1/handovers/{id}/close-declaration", evaluation).cookie(cookie)
+                .header("Idempotency-Key", UUID.randomUUID())), 403, "FORBIDDEN");
+    }
+
     // ---- 요청과 확인 ----
 
     private ResultActions approve(Cookie session, long handoverId, long requestId, UUID key) throws Exception {
@@ -438,6 +469,33 @@ class ApprovalIntegrationTest {
 
         if (!direct) join(id, writer, "predecessor");
         join(id, successor, "successor");
+
+        return id;
+    }
+
+    /* 상급자가 직접 작성한 평가 전용 건. 다른 테스트가 만든 건이 있으면 그 건과 회사를 쓴다 */
+    private long evaluationHandover() throws Exception {
+        List<Long> found = jdbc.queryForList("select id from handovers where is_evaluation", Long.class);
+        long id = found.isEmpty()
+                ? jdbc.queryForObject("""
+                        insert into handovers (company_id, request_key, status, material_status, is_evaluation)
+                        values (?, gen_random_uuid(), 'drafting', 'collecting', true) returning id
+                        """, Long.class, company)
+                : found.getFirst();
+        company = jdbc.queryForObject("select company_id from handovers where id = ?", Long.class, id);
+        supervisor = member(companies.findById(company).orElseThrow());
+        entityManager.flush();
+
+        jdbc.update("update members set is_supervisor = true where id = ?", id(supervisor));
+        jdbc.update("""
+                update handovers set status = 'approval_pending', material_status = 'completed', direct_write_at = now()
+                where id = ?
+                """, id);
+        jdbc.update("insert into handover_access (company_id, handover_id, member_id, role) values (?, ?, ?, 'supervisor')",
+                company, id, id(supervisor));
+        // 위에서 SQL로 바꾼 값을 다시 읽게 한다
+        entityManager.clear();
+        cookie = login(supervisor);
 
         return id;
     }
