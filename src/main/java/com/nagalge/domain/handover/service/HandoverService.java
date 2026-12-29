@@ -249,15 +249,16 @@ public class HandoverService implements CaseAccess {
     }
 
     /** API-017 직접 작성 전환 */
-    public Map<String, Object> switchToDirectWrite(String memberId, String id, UUID key) {
+    public ChangedHandover switchToDirectWrite(String memberId, String id, UUID key) {
         lockForChange(memberId, id);
         Member member = sessions.current(memberId);
         var handover = findOwned(id, member);
-        return sessions.onceMap(
+        return sessions.once(
                 member,
                 "direct/" + id,
                 key,
                 null,
+                ChangedHandover.class,
                 () -> {
                     if (handover.direct()) return toAlreadyDone(handover);
                     if (handover.status.equals(PENDING)) throw new BusinessException(APPROVAL_PENDING);
@@ -270,20 +271,21 @@ public class HandoverService implements CaseAccess {
                     }
                     handover.writeDirectly(sessions.now());
                     invitationService.revokeWriter(id);
-                    return Map.of("handover", handover.summary(SUPERVISOR));
+                    return new ChangedHandover(handover.summary(SUPERVISOR), null);
                 });
     }
 
     /** API-018 종료 선언 */
-    public Map<String, Object> declareClose(String memberId, String id, UUID key) {
+    public ChangedHandover declareClose(String memberId, String id, UUID key) {
         lockForChange(memberId, id);
         Member member = sessions.current(memberId);
         var handover = findOwned(id, member);
-        return sessions.onceMap(
+        return sessions.once(
                 member,
                 "declare/" + id,
                 key,
                 null,
+                ChangedHandover.class,
                 () -> {
                     if (handover.declared != null) return toAlreadyDone(handover);
                     var now = sessions.now();
@@ -292,12 +294,12 @@ public class HandoverService implements CaseAccess {
                     handover.declared = now;
                     handover.due = now.plusDays(CLOSE_AFTER_DECLARATION_DAYS);
                     schedule(handover);
-                    return Map.of("handover", handover.summary(SUPERVISOR));
+                    return new ChangedHandover(handover.summary(SUPERVISOR), null);
                 });
     }
 
-    private Map<String, Object> toAlreadyDone(Handover handover) {
-        return Map.of("handover", handover.summary(SUPERVISOR), "notice", ALREADY_DONE);
+    private ChangedHandover toAlreadyDone(Handover handover) {
+        return new ChangedHandover(handover.summary(SUPERVISOR), ALREADY_DONE);
     }
 
     // 승인 서비스에서 같은 건의 상태 변경과 함께 호출한다.

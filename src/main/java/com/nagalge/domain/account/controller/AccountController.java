@@ -132,20 +132,18 @@ public class AccountController {
     /** API-006 내가 보낸 초대 목록 */
     @GetMapping("/invitations")
     @Operation(operationId = "listSentInvitations", summary = "보낸 초대 조회")
-    public Map<String, List<Invite>> list(
+    public Invites list(
             @AuthenticationPrincipal String memberId,
             @RequestParam(required = false) @Positive Long handoverId) {
-        return Map.of(
-                "items",
-                invitationService.list(
-                        sessions.current(memberId),
-                        handoverId == null ? null : handoverId.toString()));
+        return new Invites(invitationService.list(
+                sessions.current(memberId),
+                handoverId == null ? null : handoverId.toString()));
     }
 
     /** API-007 초대 취소 */
     @PostMapping("/invitations/{invitationId}/cancel")
     @Operation(operationId = "cancelInvitation", summary = "초대 취소")
-    public Map<String, Object> cancel(
+    public ChangedInvite cancel(
             @AuthenticationPrincipal String memberId,
             @PathVariable String invitationId) {
         return invitationService.cancel(memberId, invitationId);
@@ -154,7 +152,7 @@ public class AccountController {
     /** API-008 같은 사람에게 다시 보내기 */
     @PostMapping("/invitations/{invitationId}/resend")
     @Operation(operationId = "resendInvitation", summary = "초대 재발송")
-    public Map<String, Object> resend(
+    public ChangedInvite resend(
             @AuthenticationPrincipal String memberId,
             @PathVariable String invitationId,
             @RequestHeader("Idempotency-Key") UUID key) {
@@ -175,11 +173,11 @@ public class AccountController {
     /** API-010 상급자 초대·지정 */
     @PostMapping("/company/supervisors")
     @Operation(operationId = "inviteOrAssignSupervisor", summary = "상급자 초대 또는 자기 지정")
-    public ResponseEntity<?> assignSupervisor(
+    public ResponseEntity<AssignedSupervisor> assignSupervisor(
             @AuthenticationPrincipal String memberId,
             @RequestHeader("Idempotency-Key") UUID key,
             @RequestBody @Valid Supervisor body) {
         var result = invitationService.assignSupervisor(memberId, key, body);
-        return ResponseEntity.status(result.containsKey("invitation") ? 201 : 200).body(result);
+        return ResponseEntity.status(result.invitation() != null ? 201 : 200).body(result);
     }
 }

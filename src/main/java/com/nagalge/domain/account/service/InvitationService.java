@@ -153,14 +153,15 @@ public class InvitationService {
     }
 
     /** API-010 상급자 초대·지정 */
-    public Map<String, Object> assignSupervisor(String memberId, UUID key, Supervisor request) {
+    public AssignedSupervisor assignSupervisor(String memberId, UUID key, Supervisor request) {
         Member admin = sessions.current(memberId);
         admin.require(COMPANY_ADMIN);
-        return sessions.onceMap(
+        return sessions.once(
                 admin,
                 "supervisor",
                 key,
                 request,
+                AssignedSupervisor.class,
                 () -> {
                     if (request.supervisorEmail() != null
                             && request.selfAsSupervisor() == null
@@ -168,7 +169,7 @@ public class InvitationService {
                         if (admin.email.equalsIgnoreCase(request.supervisorEmail())) {
                             throw new BusinessException(VALIDATION_FAILED);
                         }
-                        return Map.of("invitation", invite(admin, admin.company,
+                        return AssignedSupervisor.invited(invite(admin, admin.company,
                                 request.supervisorEmail(), SUPERVISOR, null));
                     }
                     if (request.supervisorEmail() != null
@@ -177,9 +178,7 @@ public class InvitationService {
                     }
                     boolean done = admin.has(SUPERVISOR);
                     grant(admin);
-                    return done
-                            ? Map.of("memberId", admin.id(), "role", SUPERVISOR, "notice", ALREADY_DONE)
-                            : Map.of("memberId", admin.id(), "role", SUPERVISOR);
+                    return new AssignedSupervisor(null, admin.id(), SUPERVISOR, done ? ALREADY_DONE : null);
                 });
     }
 
@@ -271,27 +270,28 @@ public class InvitationService {
     }
 
     /** API-007 초대 취소 */
-    public Map<String, Object> cancel(String memberId, String invitationId) {
+    public ChangedInvite cancel(String memberId, String invitationId) {
         Member member = sessions.current(memberId);
         Invitation invitation = findSent(invitationId, member);
         if (invitation.state.equals(Invitation.ACCEPTED)) throw new BusinessException(INVITATION_USED);
         if (invitation.state.equals(Invitation.CANCELLED)) {
-            return Map.of("invitation", invitation.view(sessions.now()), "notice", ALREADY_DONE);
+            return new ChangedInvite(invitation.view(sessions.now()), ALREADY_DONE);
         }
         invitation.state = Invitation.CANCELLED;
         notificationService.revokeInvite(invitationId);
-        return Map.of("invitation", invitation.view(sessions.now()));
+        return new ChangedInvite(invitation.view(sessions.now()), null);
     }
 
     /** API-008 같은 사람에게 다시 보내기 */
-    public Map<String, Object> resend(String memberId, String invitationId, UUID key) {
+    public ChangedInvite resend(String memberId, String invitationId, UUID key) {
         Member member = sessions.current(memberId);
         Invitation invitation = findSent(invitationId, member);
-        return sessions.onceMap(
+        return sessions.once(
                 member,
                 "resend/" + invitationId,
                 key,
                 null,
+                ChangedInvite.class,
                 () -> {
                     if (invitation.state.equals(Invitation.ACCEPTED)) {
                         throw new BusinessException(INVITATION_USED);
@@ -300,7 +300,7 @@ public class InvitationService {
                         throw new BusinessException(RESEND_TOO_SOON);
                     }
                     notificationService.revokeInvite(invitationId);
-                    return Map.of("invitation", send(invitation));
+                    return new ChangedInvite(send(invitation), null);
                 });
     }
 

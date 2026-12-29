@@ -1,6 +1,6 @@
 package com.nagalge.domain.notification.controller;
 
-import com.nagalge.domain.notification.entity.Notification.View;
+import com.nagalge.domain.notification.dto.NotificationDto.Notifications;
 import com.nagalge.domain.notification.service.NotificationService;
 
 import io.swagger.v3.oas.annotations.*;
@@ -29,9 +29,9 @@ public class NotificationController {
     /** API-050 내 웹 알림 조회 */
     @GetMapping
     @Operation(operationId = "listNotifications", summary = "내 웹 알림 조회")
-    public Map<String, List<View>> list(
+    public Notifications list(
             @AuthenticationPrincipal String memberId) {
-        return Map.of("items", notificationService.list(memberId));
+        return new Notifications(notificationService.list(memberId));
     }
 
     /** API-067 알림 읽음 표시 */
