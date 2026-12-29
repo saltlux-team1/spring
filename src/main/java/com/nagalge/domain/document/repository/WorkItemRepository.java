@@ -41,6 +41,31 @@ public interface WorkItemRepository extends JpaRepository<WorkItem, Long> {
             """, nativeQuery = true)
     List<SourceRow> findSources(long handoverId);
 
+    // 승인 요청본에 복사할 출처 한 줄. 베타봇이 본문을 찾을 수 있게 조각 번호와 무엇의 근거인지도 읽는다
+    interface CitedSourceRow {
+        Long getWorkItemId();
+        Long getChunkId();
+        String getTarget();
+        String getFileName();
+        String getLocation();
+        Instant getFileDatedAt();
+    }
+
+    @Query(value = """
+            select s.work_item_id  as "workItemId",
+                   s.chunk_id      as "chunkId",
+                   s.target        as "target",
+                   m.file_name     as "fileName",
+                   c.location      as "location",
+                   m.file_dated_at as "fileDatedAt"
+            from work_item_sources s
+            join chunks c on c.handover_id = s.handover_id and c.id = s.chunk_id
+            join handover_materials m on m.handover_id = c.handover_id and m.id = c.material_id
+            where s.handover_id = :handoverId
+            order by s.work_item_id, m.file_name, c.location, s.chunk_id
+            """, nativeQuery = true)
+    List<CitedSourceRow> findCitedSources(long handoverId);
+
     // 글을 비운 항목의 출처를 모두 지움 (자료 파일과 조각은 그대로)
     @Modifying
     @Query(value = """

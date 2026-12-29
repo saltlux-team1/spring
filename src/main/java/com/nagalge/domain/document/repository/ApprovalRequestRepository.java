@@ -24,6 +24,23 @@ public interface ApprovalRequestRepository extends JpaRepository<ApprovalRequest
     @Query(value = "select cast(content as text) from approval_requests where id = :requestId", nativeQuery = true)
     String findContent(@Param("requestId") Long requestId);
 
+    // 지금 작업본의 사본으로 승인 요청본을 만든다. 요청 번호가 겹치지 않게 건을 잠근 뒤에 부른다
+    @Modifying
+    @Query(value = """
+            insert into approval_requests (company_id, handover_id, request_no, content, status,
+                requested_by, requested_at)
+            select :companyId, :handoverId, coalesce(max(request_no), 0) + 1, cast(:content as jsonb), 'requested',
+                   :memberId, :now
+              from approval_requests
+             where handover_id = :handoverId
+            """, nativeQuery = true)
+    void createRequest(
+            @Param("companyId") long companyId,
+            @Param("handoverId") long handoverId,
+            @Param("content") String content,
+            @Param("memberId") long memberId,
+            @Param("now") OffsetDateTime now);
+
     // 승인 요청본 내용을 그대로 옮겨 승인본 v1을 만든다. 베타봇은 graph_revision의 그래프만 읽는다
     @Modifying
     @Query(value = """
