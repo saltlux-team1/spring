@@ -29,7 +29,7 @@ public class HandoverService implements CaseAccess {
     private final NotificationService notifications;
     private final AuditService audit;
     private final FormService forms;
-    private final CloseJobRepository closeJobs;
+    private final CloseJobRepository closeJobRepository;
     private final HandoverMetricRepository metrics;
 
     public HandoverService(
@@ -40,7 +40,7 @@ public class HandoverService implements CaseAccess {
             AuditService audit,
             FormService forms,
             HandoverMetricRepository metrics,
-            CloseJobRepository closeJobs) {
+            CloseJobRepository closeJobRepository) {
         this.metrics = metrics;
         this.sessions = sessions;
         this.cases = cases;
@@ -48,7 +48,7 @@ public class HandoverService implements CaseAccess {
         this.notifications = notifications;
         this.audit = audit;
         this.forms = forms;
-        this.closeJobs = closeJobs;
+        this.closeJobRepository = closeJobRepository;
     }
 
     private FormVersion validate(Member owner, Create body) {
@@ -338,7 +338,7 @@ public class HandoverService implements CaseAccess {
         if (audit.wasDeleted(m, id, key)) return;
         Handover h = owned(id, m);
         if (h.approved != null) throw new BusinessException(ALREADY_APPROVED);
-        close(h, m, "before_approval", key);
+        close(h, m, CloseJobRepository.BEFORE_APPROVAL, key);
     }
 
     // 직접 작성에서 기존 작성자의 회원 행을 수정하므로 건을 회원 행보다 먼저 잠근다.
@@ -352,7 +352,8 @@ public class HandoverService implements CaseAccess {
     private void close(Handover h, Member actor, String reason, UUID requestKey) {
         var now = sessions.now();
         String company = h.company.id(), id = h.id();
-        long companyKey = Long.parseLong(company), caseKey = Long.parseLong(id);
+        long companyId = Long.parseLong(company);
+        long handoverId = Long.parseLong(id);
         audit.record(actor, company, "deleted", id, "handover", id, requestKey);
         for (HandoverAccess target : h.current()) end(h, actor, target, reason);
         notifications.cancel(id, false);
@@ -361,12 +362,12 @@ public class HandoverService implements CaseAccess {
                     List.of(h.snapshot().writer().email(), h.snapshot().successor().email()))
                 notifications.enqueue(
                         company, id, "closed", null, null, null, email, now, now);
-        metrics.capture(companyKey, caseKey, now);
+        metrics.capture(companyId, handoverId, now);
         sessions.forgetCase(id);
         h.close();
         cases.flush();
-        closeJobs.stopOthers(companyKey, caseKey);
-        closeJobs.enqueue(companyKey, caseKey, reason);
+        closeJobRepository.stopOthers(companyId, handoverId);
+        closeJobRepository.enqueue(companyId, handoverId, reason);
     }
 
     // 종료일이 된 건 하나를 종료한다 (JOB-13). 목록을 읽은 뒤 바뀌었을 수 있어 잠그고 다시 확인한다.
@@ -375,7 +376,8 @@ public class HandoverService implements CaseAccess {
         cases.lockHandover(id);
         Handover h = cases.findById(id).orElse(null);
         if (h == null || h.closed() || h.due == null || h.due.isAfter(sessions.now())) return false;
-        close(h, null, h.declared == null ? "deadline" : "declared", null);
+        String reason = h.declared == null ? CloseJobRepository.DEADLINE : CloseJobRepository.DECLARED;
+        close(h, null, reason, null);
         return true;
     }
 }

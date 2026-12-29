@@ -10,7 +10,7 @@ import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.
 import com.nagalge.domain.account.entity.Member;
 import com.nagalge.domain.account.repository.CompanyRepository;
 import com.nagalge.domain.account.service.AccountService;
-import com.nagalge.domain.knowledge.dto.EvidenceDto.*;
+import com.nagalge.domain.evidence.dto.EvidenceDto.*;
 import com.nagalge.domain.knowledge.dto.GraphApprovalSnapshot;
 import com.nagalge.domain.knowledge.dto.GraphApprovalSnapshot.Citation;
 import com.nagalge.domain.knowledge.dto.GraphApprovalSnapshot.Item;
@@ -36,6 +36,7 @@ import org.springframework.test.context.DynamicPropertySource;
 import org.springframework.test.context.bean.override.mockito.MockitoSpyBean;
 import org.springframework.test.web.servlet.MockMvc;
 import org.springframework.test.web.servlet.ResultActions;
+import org.springframework.test.web.servlet.request.MockHttpServletRequestBuilder;
 import tools.jackson.databind.JsonNode;
 import tools.jackson.databind.ObjectMapper;
 
@@ -44,7 +45,7 @@ import java.nio.charset.StandardCharsets;
 import java.util.*;
 import java.util.concurrent.*;
 
-/* API-044 베타봇 대화 보기, API-045 베타봇에 묻기. AI 서버는 약속한 응답만 돌려주는 가짜 HTTP 서버를 쓴다 */
+/** API-044 베타봇 대화 보기, API-045 베타봇에 묻기. AI 서버는 약속한 응답만 돌려주는 가짜 HTTP 서버를 쓴다 */
 @SpringBootTest(properties = {"nagalge.internal.backend-service-token=test-backend", "nagalge.ai.timeout=1s"})
 @AutoConfigureMockMvc
 class BetabotIntegrationTest {
@@ -70,7 +71,7 @@ class BetabotIntegrationTest {
 
     private static HttpServer start() {
         try {
-            var server = HttpServer.create(new InetSocketAddress("127.0.0.1", 0), 0);
+            HttpServer server = HttpServer.create(new InetSocketAddress("127.0.0.1", 0), 0);
             server.setExecutor(Executors.newCachedThreadPool(task -> {
                 Thread thread = new Thread(task);
                 thread.setDaemon(true);
@@ -112,7 +113,7 @@ class BetabotIntegrationTest {
         headers.clear();
         beforeReply = () -> {};
 
-        var saved = companies.save(new Member.Company("회사"));
+        Member.Company saved = companies.save(new Member.Company("회사"));
         company = Long.parseLong(saved.id());
         supervisor = member(saved);
         jdbc.update("update members set is_supervisor = true where id = ?", id(supervisor));
@@ -133,7 +134,8 @@ class BetabotIntegrationTest {
     }
 
     @Test
-    void 답과_근거를_저장하고_돌려준다() throws Exception {
+    @DisplayName("201: 답과 근거를 저장하고 돌려준다")
+    void askSavesAndReturnsAnswer() throws Exception {
         reply("answered", "1,200원이에요.", List.of(chunk1, chunk1),
                 List.of(Map.of("value", "1,100원", "evidence", refs(List.of(chunk2)))));
         ask(cookie, handover, UUID.randomUUID(), "단가가 얼마예요?")
@@ -151,7 +153,7 @@ class BetabotIntegrationTest {
                 .andExpect(jsonPath("$.message.askedAt").value(org.hamcrest.Matchers.endsWith("+09:00")))
                 .andExpect(jsonPath("$.message.inquiryId").value(org.hamcrest.Matchers.nullValue()));
 
-        var sent = requests.getFirst();
+        JsonNode sent = requests.getFirst();
         assertEquals(String.valueOf(company), sent.at("/scope/companyId").asString());
         assertEquals(String.valueOf(handover), sent.at("/scope/handoverId").asString());
         assertEquals(0, sent.at("/history").size());
@@ -169,7 +171,8 @@ class BetabotIntegrationTest {
     }
 
     @Test
-    void 같은_질문을_다시_보내면_저장한_답을_준다() throws Exception {
+    @DisplayName("201: 같은 질문을 다시 보내면 저장한 답을 준다. 409: 같은 ID로 다른 질문")
+    void askAgainReturnsSavedAnswer() throws Exception {
         UUID key = UUID.randomUUID();
         String first = ask(cookie, handover, key, "단가?").andReturn().getResponse().getContentAsString();
         String second = ask(cookie, handover, key, "단가?").andExpect(status().isCreated())
@@ -181,13 +184,14 @@ class BetabotIntegrationTest {
     }
 
     @Test
-    void 앞에서_답한_질문만_최근_6개까지_오래된_순으로_보낸다() throws Exception {
+    @DisplayName("앞에서 답한 질문만 최근 6개까지 오래된 순으로 AI 서버에 보낸다")
+    void askSendsRecentHistory() throws Exception {
         for (int i = 1; i <= 7; i++) ask(cookie, handover, UUID.randomUUID(), "질문" + i).andExpect(status().isCreated());
         reply("unknown", null, List.of(), List.of());
         ask(cookie, handover, UUID.randomUUID(), "모르는 질문").andExpect(status().isCreated());
         requests.clear();
         ask(cookie, handover, UUID.randomUUID(), "그거 언제 바뀌었어?");
-        var history = requests.getFirst().at("/history");
+        JsonNode history = requests.getFirst().at("/history");
         assertEquals(6, history.size());
         assertEquals("질문2", history.at("/0/question").asString());
         assertEquals("1,200원이에요.", history.at("/0/answer").asString());
@@ -195,7 +199,8 @@ class BetabotIntegrationTest {
     }
 
     @Test
-    void 모름과_업무_밖은_답과_근거_없이_준다() throws Exception {
+    @DisplayName("201: 모름과 업무 밖은 답과 근거 없이 준다")
+    void askReturnsNoAnswerWhenUnknown() throws Exception {
         for (String verdict : List.of("unknown", "out_of_scope")) {
             reply(verdict, null, List.of(), List.of());
             ask(cookie, handover, UUID.randomUUID(), "질문").andExpect(status().isCreated())
@@ -211,10 +216,11 @@ class BetabotIntegrationTest {
     }
 
     @Test
-    void 공개된_건의_후임자만_물을_수_있다() throws Exception {
+    @DisplayName("401·403·404·409: 공개된 건의 후임자만 물을 수 있다")
+    void askRequiresSuccessor() throws Exception {
         expect(ask(null, handover, UUID.randomUUID(), "질문"), 401, "UNAUTHENTICATED");
         expect(ask(login(supervisor), handover, UUID.randomUUID(), "질문"), 403, "FORBIDDEN");
-        var stranger = member(companies.save(new Member.Company("다른 회사")));
+        Member stranger = member(companies.save(new Member.Company("다른 회사")));
         expect(ask(login(stranger), handover, UUID.randomUUID(), "질문"), 404, "NOT_FOUND");
         expect(ask(cookie, 999_999_999L, UUID.randomUUID(), "질문"), 404, "NOT_FOUND");
         expect(ask(cookie, handover(false), UUID.randomUUID(), "질문"), 409, "NOT_PUBLISHED");
@@ -224,7 +230,8 @@ class BetabotIntegrationTest {
     }
 
     @Test
-    void 질문을_확인한다() throws Exception {
+    @DisplayName("422: 빈 질문, 질문 ID 없음, 1000자 넘는 질문")
+    void askValidatesQuestion() throws Exception {
         expect(ask(cookie, handover, UUID.randomUUID(), " "), 422, "VALIDATION_FAILED");
         expect(ask(cookie, handover, null, "질문"), 422, "VALIDATION_FAILED");
         expect(ask(cookie, handover, UUID.randomUUID(), "가".repeat(1001)), 422, "QUESTION_TOO_LONG");
@@ -233,8 +240,9 @@ class BetabotIntegrationTest {
     }
 
     @Test
-    void AI_서버_오류를_화면_오류로_바꾼다() throws Exception {
-        var cases = new LinkedHashMap<String, String>();
+    @DisplayName("AI 서버 오류를 화면 오류로 바꾼다")
+    void askConvertsAiErrors() throws Exception {
+        Map<String, String> cases = new LinkedHashMap<>();
         cases.put("AI_UNAVAILABLE", "AI_UNAVAILABLE 503");
         cases.put("EVIDENCE_STORE_UNAVAILABLE", "AI_UNAVAILABLE 503");
         cases.put("AI_PROVIDER_LIMIT", "AI_PROVIDER_LIMIT 503");
@@ -245,7 +253,7 @@ class BetabotIntegrationTest {
         cases.put("HANDOVER_UNAVAILABLE", "NOT_FOUND 404");
         cases.put("SERVICE_UNAUTHORIZED", "INTERNAL 500");
         aiStatus = 503;
-        for (var entry : cases.entrySet()) {
+        for (Map.Entry<String, String> entry : cases.entrySet()) {
             aiBody = json.writeValueAsString(Map.of("businessCode", entry.getKey()));
             String[] expected = entry.getValue().split(" ");
             expect(ask(cookie, handover, UUID.randomUUID(), "질문"), Integer.parseInt(expected[1]), expected[0]);
@@ -262,7 +270,8 @@ class BetabotIntegrationTest {
     }
 
     @Test
-    void 시간이_지나면_504이고_다시_보내면_답으로_바뀐다() throws Exception {
+    @DisplayName("504: AI 시간 초과. 다시 보내면 답으로 바뀐다")
+    void askTimeoutCanBeRetried() throws Exception {
         UUID key = UUID.randomUUID();
         beforeReply = () -> sleep(1500);
         expect(ask(cookie, handover, key, "질문"), 504, "AI_TIMEOUT");
@@ -274,15 +283,16 @@ class BetabotIntegrationTest {
     }
 
     @Test
-    void 앞_질문에_답하는_중이면_409이고_다른_요청은_막지_않는다() throws Exception {
-        var arrived = new CountDownLatch(1);
-        var release = new CountDownLatch(1);
+    @DisplayName("409: 앞 질문에 답하는 중. 다른 요청은 막지 않는다")
+    void askRejectsWhileAnswering() throws Exception {
+        CountDownLatch arrived = new CountDownLatch(1);
+        CountDownLatch release = new CountDownLatch(1);
         beforeReply = () -> {
             arrived.countDown();
             await(release);
         };
-        try (var executor = Executors.newSingleThreadExecutor()) {
-            var first = executor.submit(() -> ask(cookie, handover, UUID.randomUUID(), "질문1"));
+        try (ExecutorService executor = Executors.newSingleThreadExecutor()) {
+            Future<ResultActions> first = executor.submit(() -> ask(cookie, handover, UUID.randomUUID(), "질문1"));
             assertTrue(arrived.await(5, TimeUnit.SECONDS));
             expect(ask(cookie, handover, UUID.randomUUID(), "질문2"), 409, "ANSWER_IN_PROGRESS");
             // AI 를 기다리는 동안 회원 행을 잠그고 있지 않다
@@ -295,7 +305,8 @@ class BetabotIntegrationTest {
     }
 
     @Test
-    void 답하는_사이_권한이_끝나면_저장하지_않는다() throws Exception {
+    @DisplayName("404: 답하는 사이 권한이 끝나면 저장하지 않는다")
+    void askDoesNotSaveWhenAccessEnded() throws Exception {
         beforeReply = () -> jdbc.update(
                 "update handover_access set ended_at = now(), end_reason = 'test' where handover_id = ? and role = 'successor'", handover);
         expect(ask(cookie, handover, UUID.randomUUID(), "질문"), 404, "NOT_FOUND");
@@ -303,7 +314,8 @@ class BetabotIntegrationTest {
     }
 
     @Test
-    void 본인의_대화를_오래된_순으로_본다() throws Exception {
+    @DisplayName("200: 본인의 대화를 오래된 순으로 본다")
+    void listReturnsOwnConversation() throws Exception {
         list(cookie, handover)
                 .andExpect(status().isOk())
                 .andExpect(jsonPath("$.items.length()").value(0));
@@ -351,11 +363,12 @@ class BetabotIntegrationTest {
     }
 
     @Test
-    void 공개된_건의_후임자만_대화를_볼_수_있다() throws Exception {
+    @DisplayName("401·403·404·409: 공개된 건의 후임자만 대화를 볼 수 있다")
+    void listRequiresSuccessor() throws Exception {
         expect(list(null, handover), 401, "UNAUTHENTICATED");
         expect(list(login(supervisor), handover), 403, "FORBIDDEN");
 
-        var stranger = member(companies.save(new Member.Company("다른 회사")));
+        Member stranger = member(companies.save(new Member.Company("다른 회사")));
         expect(list(login(stranger), handover), 404, "NOT_FOUND");
         expect(list(cookie, "abc"), 404, "NOT_FOUND");
         expect(list(cookie, handover(false)), 409, "NOT_PUBLISHED");
@@ -365,14 +378,15 @@ class BetabotIntegrationTest {
     }
 
     @Test
-    void 대화_보기는_답마다_그때의_승인본으로_근거를_보여준다() throws Exception {
+    @DisplayName("200: 답마다 그때의 승인본으로 근거를 보여준다")
+    void listUsesDocumentOfEachAnswer() throws Exception {
         long question = jdbc.queryForObject("""
                 insert into handover_questions (company_id, handover_id, section_order, section_name, question_order,
                     question_text, is_required) values (?, ?, 1, '정산', 1, '한빛상사 단가', true) returning id
                 """, Long.class, company, handover);
         long v1 = jdbc.queryForObject(
                 "select id from handover_documents where handover_id = ?", Long.class, handover);
-        var item = new EvidenceRef(EvidenceKind.approved_item, Long.toString(question));
+        EvidenceRef item = new EvidenceRef(EvidenceKind.approved_item, Long.toString(question));
         doReturn(Map.of(item, new ApprovedCandidate(new Candidate(item, "한빛상사 단가: 1,200원",
                 new Source(SourceKind.approved, null, null, null), 0, null, null, null), "승인본 > 한빛상사 단가")))
                 .when(approved).find(company, handover, v1);
@@ -527,7 +541,7 @@ class BetabotIntegrationTest {
     // ---- 요청과 가짜 응답 ----
 
     private ResultActions list(Cookie session, Object handoverId) throws Exception {
-        var request = get("/api/v1/handovers/" + handoverId + "/betabot/messages");
+        MockHttpServletRequestBuilder request = get("/api/v1/handovers/" + handoverId + "/betabot/messages");
         if (session != null) request.cookie(session);
 
         return mvc.perform(request);
@@ -536,7 +550,7 @@ class BetabotIntegrationTest {
     private ResultActions ask(Cookie session, long handoverId, UUID key, String question) throws Exception {
         Map<String, Object> body = new HashMap<>(Map.of("question", question));
         if (key != null) body.put("clientQuestionId", key);
-        var request = post("/api/v1/handovers/" + handoverId + "/betabot/messages")
+        MockHttpServletRequestBuilder request = post("/api/v1/handovers/" + handoverId + "/betabot/messages")
                 .contentType(MediaType.APPLICATION_JSON).content(json.writeValueAsString(body));
         if (session != null) request.cookie(session);
         return mvc.perform(request);

@@ -5,7 +5,7 @@ import com.nagalge.domain.account.repository.AccountRepository;
 import com.nagalge.domain.account.repository.CompanyRepository;
 import com.nagalge.domain.account.service.AccountService;
 import com.nagalge.domain.knowledge.dto.GraphExtractionRequest.Scope;
-import com.nagalge.domain.knowledge.repository.ChunkRepository;
+import com.nagalge.domain.material.repository.ChunkRepository;
 import com.nagalge.domain.knowledge.service.GraphPersistenceService;
 import com.nagalge.domain.knowledge.service.GraphPersistenceService.DraftFact;
 import com.nagalge.domain.knowledge.service.GraphPersistenceService.Source;

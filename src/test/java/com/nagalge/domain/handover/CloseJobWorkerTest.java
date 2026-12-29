@@ -24,11 +24,10 @@ class CloseJobWorkerTest {
     private final CloseJobRepository jobs = mock();
     private final TraceDeletionClient traces = mock();
     private final CasePurge purge = mock();
-    private final CloseJobWorker worker = new CloseJobWorker(jobs, traces, purge);
+    private final CloseJobWorker worker = new CloseJobWorker(jobs, traces, purge, Duration.ofMinutes(5));
 
     private CloseJob claim(boolean tracesHandled, int attempts) {
         var job = new CloseJob(9, 17, 42, "declared", tracesHandled, attempts, UUID.randomUUID());
-        ReflectionTestUtils.setField(worker, "lease", Duration.ofMinutes(5));
         when(jobs.claimNext(any())).thenReturn(Optional.of(job));
         when(jobs.finishTraces(any(), any(), any())).thenReturn(true);
         return job;

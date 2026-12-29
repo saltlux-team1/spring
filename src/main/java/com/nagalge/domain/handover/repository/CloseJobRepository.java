@@ -8,20 +8,32 @@ import java.time.Duration;
 import java.util.Optional;
 import java.util.UUID;
 
-// 건 종료 작업(jobs의 close, JOB-09). 건 하나에 작업 하나다
+/** 건 종료 작업(jobs의 close, JOB-09). 건 하나에 작업 하나다 */
 @Repository
 @RequiredArgsConstructor
 public class CloseJobRepository {
-    private final JdbcClient jdbc;
+    // 종료 사유. 재시도해도 바뀌지 않는다
+    public static final String BEFORE_APPROVAL = "before_approval";   // 승인 전 종료 (API-019)
+    public static final String DECLARED = "declared";                 // 종료를 선언한 뒤 종료일이 됨
+    public static final String DEADLINE = "deadline";                 // 선언 없이 1개월 기한이 됨
+
+    private final JdbcClient jdbcClient;
 
     // tracesHandled: LangSmith 기록을 지웠거나 포기해 다시 부르지 않아도 되는지
     // leaseToken: 이 작업을 맡고 있다는 표시. 다른 서버가 이어받으면 값이 바뀐다
-    public record CloseJob(long id, long companyId, long handoverId, String closeReason, boolean tracesHandled,
-                           int attempts, UUID leaseToken) {}
+    public record CloseJob(
+            long id,
+            long companyId,
+            long handoverId,
+            String closeReason,
+            boolean tracesHandled,
+            int attempts,
+            UUID leaseToken
+    ) {}
 
     // 실행 시각이 된 작업이나, 맡은 서버가 멈춰 시간이 지난 작업 하나를 맡는다
     public Optional<CloseJob> claimNext(Duration lease) {
-        return jdbc.sql("""
+        return jdbcClient.sql("""
                         update jobs j
                         set status = 'running', attempts = j.attempts + 1, lease_token = gen_random_uuid(),
                             lease_expires_at = now() + :leaseMillis * interval '1 millisecond'
@@ -43,7 +55,7 @@ public class CloseJobRepository {
 
     // LangSmith 단계의 결과(deleted, failed)를 남기고 맡은 시간을 늘린다. 다른 서버가 이어받았으면 false
     public boolean finishTraces(CloseJob job, String result, Duration lease) {
-        return jdbc.sql("""
+        return jdbcClient.sql("""
                         update jobs
                         set payload = payload || jsonb_build_object('traces', cast(:result as text)),
                             lease_expires_at = now() + :leaseMillis * interval '1 millisecond'
@@ -58,7 +70,7 @@ public class CloseJobRepository {
 
     // 접근은 이미 끝났으므로 error_code는 화면에 보이지 않고 운영자가 확인하는 데만 쓴다
     public boolean retryLater(CloseJob job, Duration delay, String errorCode) {
-        return jdbc.sql("""
+        return jdbcClient.sql("""
                         update jobs
                         set status = 'waiting', run_at = now() + :delayMillis * interval '1 millisecond',
                             error_code = :errorCode, lease_token = null, lease_expires_at = null
@@ -73,7 +85,7 @@ public class CloseJobRepository {
 
     // 서버를 끄느라 멈춘 작업을 돌려놓는다. 시도한 횟수로 세지 않는다
     public void release(CloseJob job) {
-        jdbc.sql("""
+        jdbcClient.sql("""
                         update jobs
                         set status = 'waiting', attempts = attempts - 1, lease_token = null, lease_expires_at = null
                         where id = :id and status = 'running' and lease_token = :leaseToken
@@ -85,8 +97,9 @@ public class CloseJobRepository {
 
     // 종료한 건에서 기다리거나 돌던 작업을 멈춘다. 실행권을 비워 늦게 끝난 결과도 저장되지 않는다
     public void stopOthers(long companyId, long handoverId) {
-        jdbc.sql("""
-                        update jobs set status = 'stopped', finished_at = now(), lease_token = null, lease_expires_at = null
+        jdbcClient.sql("""
+                        update jobs
+                        set status = 'stopped', finished_at = now(), lease_token = null, lease_expires_at = null
                         where company_id = :companyId and handover_id = :handoverId
                           and kind <> 'close' and finished_at is null
                         """)
@@ -95,9 +108,9 @@ public class CloseJobRepository {
                 .update();
     }
 
-    // closeReason: before_approval(승인 전), declared(선언 뒤), deadline(1개월 기한). 재시도해도 바뀌지 않는다
+    // 건마다 한 번만 접수한다. closeReason은 위 종료 사유 가운데 하나다
     public void enqueue(long companyId, long handoverId, String closeReason) {
-        jdbc.sql("""
+        jdbcClient.sql("""
                         insert into jobs (company_id, handover_id, kind, status, round_key, dedupe_key, payload)
                         values (:companyId, :handoverId, 'close', 'waiting', gen_random_uuid(), :dedupeKey,
                                 jsonb_build_object('closeReason', cast(:closeReason as text)))

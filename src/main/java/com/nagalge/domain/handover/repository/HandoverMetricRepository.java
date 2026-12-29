@@ -5,9 +5,10 @@ import org.springframework.data.jpa.repository.*;
 
 import java.time.OffsetDateTime;
 import java.util.List;
+import java.util.Optional;
 
 public interface HandoverMetricRepository extends JpaRepository<HandoverMetric, Long> {
-    HandoverMetric findByHandoverId(String handoverId);
+    Optional<HandoverMetric> findByHandoverId(String handoverId);
 
     // METRIC-001: 건 데이터를 지우기 전에 반려·답변·문의 수를 옮겨 둔다
     @Modifying
