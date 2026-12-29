@@ -1,6 +1,6 @@
 package com.nagalge.domain.knowledge.service;
 
-import com.nagalge.domain.inquiry.dto.BetaAnswerDto.AiCall;
+import com.nagalge.domain.aicall.dto.AiCallDto.AiCall;
 import com.nagalge.domain.knowledge.dto.GraphExtractionRequest;
 import com.nagalge.domain.knowledge.dto.GraphExtractionRequest.Chunk;
 import com.nagalge.domain.knowledge.dto.GraphExtractionRequest.Question;
