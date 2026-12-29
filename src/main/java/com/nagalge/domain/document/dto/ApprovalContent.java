@@ -3,7 +3,7 @@ package com.nagalge.domain.document.dto;
 import java.time.OffsetDateTime;
 import java.util.List;
 
-// 승인 요청본(approval_requests.content)의 모양. API-033이 저장하고, 승인할 때 지식 그래프에 넣으려고 읽는다
+/** 승인 요청본(approval_requests.content)의 모양. API-033이 저장하고, 승인할 때 지식 그래프에 넣으려고 읽는다 */
 public record ApprovalContent(
         List<Section> sections,
         List<Object> qaPairs            // 명세에 형식이 없어 지금은 항상 빈 목록
