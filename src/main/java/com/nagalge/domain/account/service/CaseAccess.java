@@ -13,6 +13,6 @@ public interface CaseAccess {
     void join(String id, String role, Member member, String invitationId);
 
     default boolean canSee(Member member, String id) {
-        return roles(member).stream().anyMatch(r -> r.handoverId().equals(id));
+        return roles(member).stream().anyMatch(caseRole -> caseRole.handoverId().equals(id));
     }
 }

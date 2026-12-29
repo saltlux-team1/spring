@@ -86,7 +86,7 @@ public class Member {
 
     @Override
     public boolean equals(Object other) {
-        return this == other || other instanceof Member m && id != null && id.equals(m.id);
+        return this == other || other instanceof Member member && id != null && id.equals(member.id);
     }
 
     @Override
