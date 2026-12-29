@@ -30,8 +30,7 @@ public class GraphRebuildJobScheduler {
 
         executor.execute(() -> {
             try {
-                while (!Thread.currentThread().isInterrupted()
-                        && (graphRebuildJobWorker.runNext() || graphRebuildJobWorker.settleNextStalledHandover())) {
+                while (!Thread.currentThread().isInterrupted() && graphRebuildJobWorker.runNext()) {
                     // 등록된 작업을 건마다 따로 커밋한다.
                 }
             } catch (RuntimeException e) {

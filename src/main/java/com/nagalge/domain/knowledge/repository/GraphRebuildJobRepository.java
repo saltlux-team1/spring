@@ -18,7 +18,8 @@ public class GraphRebuildJobRepository {
         // 자료 처리·종료와 같은 순서로 건부터 잠근다. 다른 실행기가 맡은 건은 건너뛴다.
         return jdbcClient.sql("""
                         select job.id from jobs job
-                        join handovers handover on handover.id = job.handover_id and handover.company_id = job.company_id
+                        join handovers handover on handover.id = job.handover_id
+                          and handover.company_id = job.company_id
                         where job.kind = 'graph_build' and job.status = 'waiting'
                           and job.run_at <= now() and job.finished_at is null
                         order by job.run_at, job.id
@@ -44,7 +45,8 @@ public class GraphRebuildJobRepository {
     public List<String> findDeletedMaterialIds(GraphRebuildJob job) {
         return jdbcClient.sql("""
                         select distinct cast(cleanup.target_id as text) from jobs rebuild
-                        cross join lateral jsonb_array_elements_text(rebuild.payload -> 'cleanupJobIds') as dependency(id)
+                        cross join lateral
+                          jsonb_array_elements_text(rebuild.payload -> 'cleanupJobIds') as dependency(id)
                         join jobs cleanup on cleanup.id = cast(dependency.id as bigint)
                           and cleanup.company_id = rebuild.company_id and cleanup.handover_id = rebuild.handover_id
                           and cleanup.kind = 'graph_build' and cleanup.target_type = 'material'
@@ -53,27 +55,6 @@ public class GraphRebuildJobRepository {
                 .param("id", job.id())
                 .query(String.class)
                 .list();
-    }
-
-    /** 정리가 이미 실패한 뒤에 수집을 끝낸 건. 더 실행할 작업이 없어 상태를 다시 계산할 계기가 없다. */
-    public Optional<StalledHandover> lockNextStalledHandover() {
-        return jdbcClient.sql("""
-                        select handover.id as handover_id, handover.company_id from handovers handover
-                        where handover.material_status = 'processing'
-                          and exists (
-                              select 1 from jobs job
-                              where job.handover_id = handover.id and job.kind = 'graph_build' and job.status = 'failed'
-                          )
-                          and not exists (
-                              select 1 from jobs job
-                              where job.handover_id = handover.id and job.kind = 'material_process'
-                                and job.finished_at is null
-                          )
-                        order by handover.id
-                        limit 1 for no key update of handover skip locked
-                        """)
-                .query(StalledHandover.class)
-                .optional();
     }
 
     public void markSucceeded(long id) {
@@ -113,6 +94,4 @@ public class GraphRebuildJobRepository {
             Long materialId,    // 정리할 자료. 회차 마무리 작업이면 null
             int attempts
     ) {}
-
-    public record StalledHandover(long handoverId, long companyId) {}
 }

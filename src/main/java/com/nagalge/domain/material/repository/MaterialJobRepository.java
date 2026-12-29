@@ -17,6 +17,29 @@ import java.util.UUID;
 public class MaterialJobRepository {
     public static final int MAX_ATTEMPTS = 3;
 
+    // 아직 해결되지 않은 그래프 작업(JOB-03) 실패. 건의 완료를 막고, 수집 끝내기로 다시 접수할 대상이다.
+    // 실패한 뒤 같은 자료의 정리가 성공했거나, 같은 자료를 모두 확인한 마무리 작업이 성공했으면 해결된 것으로 본다.
+    private static final String UNRESOLVED_GRAPH_FAILURE = """
+            failed.kind = 'graph_build' and failed.status = 'failed'
+            and not exists (
+                select 1 from jobs recovered
+                where recovered.company_id = failed.company_id and recovered.handover_id = failed.handover_id
+                  and recovered.kind = 'graph_build' and recovered.status = 'succeeded'
+                  and recovered.finished_at > failed.finished_at
+                  and recovered.target_type is not distinct from failed.target_type
+                  and recovered.target_id is not distinct from failed.target_id
+                  and not exists (
+                      select 1 from jsonb_array_elements_text(failed.payload -> 'cleanupJobIds') as missed(id)
+                      where not exists (
+                          select 1 from jsonb_array_elements_text(recovered.payload -> 'cleanupJobIds') as checked(id)
+                          join jobs checked_cleanup on checked_cleanup.id = cast(checked.id as bigint)
+                          join jobs missed_cleanup on missed_cleanup.id = cast(missed.id as bigint)
+                          where checked_cleanup.target_id = missed_cleanup.target_id
+                      )
+                  )
+            )
+            """;
+
     private final JdbcClient jdbcClient;
 
     // leaseToken: 이 작업을 맡고 있다는 표시. 다른 서버가 이어받으면 값이 바뀐다
@@ -153,10 +176,26 @@ public class MaterialJobRepository {
                 .single();
     }
 
+    // API-024: 해결되지 않은 그래프 작업 실패를 다시 대기시킨다. 다시 접수한 작업 수를 돌려준다.
+    // 마무리 작업이 cleanupJobIds로 정리 작업을 가리키므로 새로 만들지 않고 같은 작업을 되살린다.
+    // 마무리 작업은 정리와 파일 처리가 모두 성공한 뒤 releaseReadyGraphRebuilds가 실행 시각을 연다.
+    public int requeueFailedGraphBuilds(long companyId, long handoverId) {
+        return jdbcClient.sql("""
+                        update jobs failed
+                        set status = 'waiting', attempts = 0, error_code = null, finished_at = null,
+                            run_at = case when failed.target_type is null then cast('infinity' as timestamptz)
+                                          else now() end
+                        where failed.company_id = :companyId and failed.handover_id = :handoverId and
+                        """ + UNRESOLVED_GRAPH_FAILURE)
+                .param("companyId", companyId)
+                .param("handoverId", handoverId)
+                .update();
+    }
+
     // 끝나지 않은 자료 처리나 그래프 작업(JOB-03)이 있으면 처리 중으로 둔다.
     // 실패한 파일을 다른 파일로 바꿨으면 그 실패는 세지 않는다.
     // 그래프 작업은 회차를 가리지 않는다. 삭제한 자료가 그래프에 남았는데 완료로 바뀌면 안 된다.
-    // 끝내 실패한 정리가 있으면 마무리 작업은 계속 기다리므로 실패를 먼저 확인한다.
+    // 끝내 실패한 정리가 있으면 마무리 작업은 계속 기다리므로 실패를 먼저 확인한다. 이미 복구된 실패는 세지 않는다.
     public void settle(long companyId, long handoverId) {
         jdbcClient.sql("""
                         update handovers h
@@ -171,8 +210,9 @@ public class MaterialJobRepository {
                                   )
                             ) then 'failed'
                             when exists (
-                                select 1 from jobs j where j.handover_id = h.id and j.kind = 'graph_build'
-                                  and j.status = 'failed'
+                                select 1 from jobs failed
+                                where failed.company_id = h.company_id and failed.handover_id = h.id and
+                                """ + UNRESOLVED_GRAPH_FAILURE + """
                             ) then 'failed'
                             when exists (
                                 select 1 from jobs j where j.handover_id = h.id and j.kind = 'graph_build'

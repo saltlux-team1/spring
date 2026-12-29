@@ -127,6 +127,7 @@ public interface HandoverMaterialRepository extends JpaRepository<HandoverMateri
                             @Param("round") UUID round);
 
     // 실패한 파일을 지웠거나 다른 파일로 바꿨으면 건의 처리 상태(settle)처럼 그 실패를 기다리지 않는다.
+    // 실패한 정리도 나중에 같은 자료의 정리가 성공했으면 기다리지 않는다.
     @Modifying
     @Query(value = """
             update jobs rebuild set run_at = now()
@@ -151,10 +152,15 @@ public interface HandoverMaterialRepository extends JpaRepository<HandoverMateri
                   select 1 from jsonb_array_elements_text(rebuild.payload -> 'cleanupJobIds') as dependency(id)
                   where not exists (
                       select 1 from jobs cleanup
+                      join jobs done on done.company_id = cleanup.company_id and done.handover_id = cleanup.handover_id
+                        and done.kind = 'graph_build' and done.target_type = 'material'
+                        and done.target_id = cleanup.target_id
+                        and done.status = 'succeeded' and done.finished_at is not null
+                        and (done.id = cleanup.id
+                             or (cleanup.status = 'failed' and done.finished_at > cleanup.finished_at))
                       where cleanup.company_id = rebuild.company_id and cleanup.handover_id = rebuild.handover_id
                         and cleanup.id = cast(dependency.id as bigint)
                         and cleanup.kind = 'graph_build' and cleanup.target_type = 'material'
-                        and cleanup.status = 'succeeded' and cleanup.finished_at is not null
                   )
               )
             """, nativeQuery = true)

@@ -40,13 +40,6 @@ public class GraphRebuildJobWorker {
         return next.isPresent();
     }
 
-    @Transactional
-    public boolean settleNextStalledHandover() {
-        var handover = graphRebuildJobRepository.lockNextStalledHandover();
-        handover.ifPresent(stalled -> materialRoundService.settle(stalled.companyId(), stalled.handoverId()));
-        return handover.isPresent();
-    }
-
     private void run(GraphRebuildJob job) {
         try {
             if (removeDeletedMaterials(job)) {

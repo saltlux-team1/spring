@@ -4,6 +4,9 @@ import static org.junit.jupiter.api.Assertions.*;
 import static org.mockito.ArgumentMatchers.any;
 import static org.mockito.ArgumentMatchers.eq;
 import static org.mockito.Mockito.*;
+import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.post;
+import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.jsonPath;
+import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.status;
 
 import com.nagalge.domain.account.entity.Member;
 import com.nagalge.domain.account.repository.CompanyRepository;
@@ -23,6 +26,7 @@ import com.nagalge.domain.knowledge.service.GraphRebuildJobWorker;
 import com.nagalge.domain.material.repository.HandoverMaterialRepository;
 import com.nagalge.domain.material.service.MaterialRoundService;
 import com.nagalge.domain.material.service.MaterialService;
+import jakarta.servlet.http.Cookie;
 import org.junit.jupiter.api.AfterEach;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.DisplayName;
@@ -32,20 +36,27 @@ import org.neo4j.driver.Driver;
 import org.neo4j.driver.exceptions.ServiceUnavailableException;
 import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.boot.test.context.SpringBootTest;
+import org.springframework.boot.webmvc.test.autoconfigure.AutoConfigureMockMvc;
 import org.springframework.jdbc.core.JdbcTemplate;
 import org.springframework.test.context.bean.override.mockito.MockitoSpyBean;
+import org.springframework.test.web.servlet.MockMvc;
+import org.springframework.test.web.servlet.ResultActions;
 import org.springframework.transaction.support.TransactionTemplate;
 
 import java.util.List;
 import java.util.Map;
 import java.util.UUID;
+import java.util.concurrent.Callable;
+import java.util.concurrent.Executors;
 
 // JOB-03 그래프 정리. 자료 삭제(API-023)가 아직 없어 정리 작업은 SQL로 넣는다
 @SpringBootTest
+@AutoConfigureMockMvc
 class GraphRebuildJobIntegrationTest {
     private static final String NEO4J = "NEO4J_TEST_URI";
     private static final String QUESTION = "801";
 
+    @Autowired MockMvc mvc;
     @Autowired JdbcTemplate jdbc;
     @Autowired AccountService accounts;
     @Autowired CompanyRepository companies;
@@ -59,17 +70,24 @@ class GraphRebuildJobIntegrationTest {
     @MockitoSpyBean GraphPersistenceService graphPersistenceService;
 
     private long company, otherCompany, handover, member;
+    private Cookie writer;
 
     @BeforeEach
-    void setup() {
+    void setup() throws Exception {
         // 다른 테스트가 남긴 작업은 가져오지 않는다
         jdbc.update("update jobs set status = 'succeeded', finished_at = now()"
                 + " where kind = 'graph_build' and finished_at is null");
         Member.Company saved = companies.save(new Member.Company("회사"));
         company = Long.parseLong(saved.id());
         otherCompany = Long.parseLong(companies.save(new Member.Company("다른 회사")).id());
-        member = Long.parseLong(accounts.create("graph-" + UUID.randomUUID() + "@example.org", saved, "test").id());
+        String email = "graph-" + UUID.randomUUID() + "@example.org";
+        member = Long.parseLong(accounts.create(email, saved, "test").id());
+        long supervisor = Long.parseLong(
+                accounts.create("graph-" + UUID.randomUUID() + "@example.org", saved, "test").id());
+        jdbc.update("update members set is_supervisor = true where id = ?", supervisor);
         handover = handover(company);
+        joinHandover(supervisor, email);
+        writer = login(email);
     }
 
     @AfterEach
@@ -253,19 +271,242 @@ class GraphRebuildJobIntegrationTest {
         assertEquals("failed", caseStatus());
     }
 
+    // ---- 실패한 뒤 수집 끝내기(API-024)로 복구 ----
+
     @Test
-    @DisplayName("정리가 이미 실패한 뒤에 수집을 끝내도 처리 중에 멈추지 않고 실패가 된다")
-    void settlesCaseWhenCleanupFailedBeforeFinishing() {
+    @DisplayName("Neo4j 장애로 3회 실패한 건을 수집 끝내기로 다시 접수하면 같은 작업으로 정리하고 완료가 된다")
+    @EnabledIfEnvironmentVariable(named = NEO4J, matches = ".+")
+    void recoversThroughFinishCollectionAfterStoreOutage() throws Exception {
+        long otherHandover = handover(company);
+        long otherCompanyHandover = handover(otherCompany);
+        saveFact(company, handover, 11, "7001", "1,200원");
+        saveFact(company, handover, 12, "7002", "1,200원");
+        saveFact(company, otherHandover, 11, "7001", "1,200원");
+        saveFact(otherCompany, otherCompanyHandover, 11, "7001", "1,200원");
+        saveFact(otherCompany, handover, 11, "7001", "1,200원");
+        saveApprovedFact(11);
         long cleanup = cleanupJob(11);
-        jdbc.update("update jobs set status = 'failed', finished_at = now(), error_code = 'GRAPH_STORE_UNAVAILABLE'"
-                + " where id = ?", cleanup);
-        finishCollection(UUID.randomUUID());
-        assertFalse(graphRebuildJobWorker.runNext());
+        finish(UUID.randomUUID()).andExpect(status().isAccepted());
+        long rebuild = rebuildJob();
+        breakGraph();
+        runUntilFailed(cleanup);
+        assertEquals("failed/GRAPH_STORE_UNAVAILABLE", job(cleanup));
+        assertEquals("failed", caseStatus());
+        assertEquals(List.of("11", "12"), draftMaterials(company, handover));
+
+        UUID key = UUID.randomUUID();
+        for (UUID each : List.of(key, key, UUID.randomUUID())) {
+            finish(each).andExpect(status().isAccepted())
+                    .andExpect(jsonPath("$.materialStatus").value("processing"))
+                    .andExpect(jsonPath("$.queuedCount").value(0));
+        }
+        assertEquals("waiting/", job(cleanup));
+        assertEquals("processing", caseStatus());
+        assertEquals(List.of(cleanup, rebuild), graphJobs());
+
+        doCallRealMethod().when(graphPersistenceService).deleteMaterialDrafts(any(), any());
+        runAll();
+        assertEquals("succeeded/", job(cleanup));
+        assertEquals("processing", caseStatus());
+        materialService.releaseReadyGraphRebuilds();
+        runAll();
+
+        assertEquals("succeeded/", job(rebuild));
+        assertEquals("completed", caseStatus());
+        assertEquals(List.of(cleanup, rebuild), graphJobs());
+        assertRemainingGraph(otherHandover, otherCompanyHandover);
+        finish(UUID.randomUUID()).andExpect(status().isConflict())
+                .andExpect(jsonPath("$.businessCode").value("NOTHING_TO_PROCESS"));
+        assertEquals("completed", caseStatus());
+    }
+
+    @Test
+    @DisplayName("마무리 확인만 실패했으면 끝난 정리는 두고 마무리 작업만 다시 실행해 완료가 된다")
+    void recoversWhenOnlyFinalCheckFailed() throws Exception {
+        stubGraph(false);
+        long cleanup = cleanupJob(11);
+        runAll();
+        finish(UUID.randomUUID()).andExpect(status().isAccepted());
+        long rebuild = rebuildJob();
+        materialService.releaseReadyGraphRebuilds();
+        breakGraph();
+        runUntilFailed(rebuild);
+        assertEquals("failed", caseStatus());
+        Object cleanedAt = jdbc.queryForObject("select finished_at from jobs where id = ?", Object.class, cleanup);
+
+        finish(UUID.randomUUID()).andExpect(status().isAccepted());
+        assertEquals("processing", caseStatus());
+        assertEquals("succeeded/", job(cleanup));
+        assertEquals("waiting/", job(rebuild));
+
+        stubGraph(false);
+        materialService.releaseReadyGraphRebuilds();
+        runAll();
+        assertEquals("succeeded/", job(rebuild));
+        assertEquals("completed", caseStatus());
+        assertEquals(cleanedAt,
+                jdbc.queryForObject("select finished_at from jobs where id = ?", Object.class, cleanup));
+        assertEquals(List.of(cleanup, rebuild), graphJobs());
+    }
+
+    @Test
+    @DisplayName("정리 하나가 복구돼도 다른 정리가 다시 실패하면 완료가 되지 않는다")
+    void staysFailedWhileAnotherCleanupIsUnresolved() throws Exception {
+        long recovered = cleanupJob(11);
+        long broken = cleanupJob(12);
+        finish(UUID.randomUUID()).andExpect(status().isAccepted());
+        breakGraph();
+        runUntilFailed(recovered);
+        runUntilFailed(broken);
+        assertEquals("failed", caseStatus());
+
+        finish(UUID.randomUUID()).andExpect(status().isAccepted());
+        stubGraph(false);
+        doThrow(new ServiceUnavailableException("down")).when(graphPersistenceService)
+                .deleteMaterialDrafts(any(), eq(List.of("12")));
+        runUntilFailed(broken);
+        assertEquals("succeeded/", job(recovered));
+        materialService.releaseReadyGraphRebuilds();
+        runAll();
+        assertEquals("waiting/", job(rebuildJob()));
+        assertEquals("failed", caseStatus());
+
+        // 끝난 정리는 다시 접수하지 않고 남은 실패만 다시 실행한다
+        finish(UUID.randomUUID()).andExpect(status().isAccepted());
+        assertEquals("succeeded/", job(recovered));
+        assertEquals("waiting/", job(broken));
+        stubGraph(false);
+        runAll();
+        materialService.releaseReadyGraphRebuilds();
+        runAll();
+        assertEquals("completed", caseStatus());
+    }
+
+    @Test
+    @DisplayName("정리가 복구돼도 함께 접수한 새 파일이 처리 중이면 완료가 되지 않는다")
+    void staysProcessingWhileFileIsBeingProcessed() throws Exception {
+        long cleanup = cleanupJob(11);
+        finish(UUID.randomUUID()).andExpect(status().isAccepted());
+        breakGraph();
+        runUntilFailed(cleanup);
+        long file = material("pending", null);
+
+        finish(UUID.randomUUID()).andExpect(status().isAccepted()).andExpect(jsonPath("$.queuedCount").value(1));
+        stubGraph(false);
+        runAll();
+        materialService.releaseReadyGraphRebuilds();
+        runAll();
+        assertEquals("succeeded/", job(rebuildJob()));
         assertEquals("processing", caseStatus());
 
-        assertTrue(graphRebuildJobWorker.settleNextStalledHandover());
+        jdbc.update("update handover_materials set status = 'succeeded' where id = ?", file);
+        jdbc.update("update jobs set status = 'succeeded', finished_at = now() where target_id = ?"
+                + " and kind = 'material_process' and handover_id = ?", file, handover);
+        materialRoundService.settle(company, handover);
+        assertEquals("completed", caseStatus());
+    }
+
+    @Test
+    @DisplayName("파일과 정리가 모두 실패했으면 정리를 복구한 뒤 파일까지 다시 처리해야 완료가 된다")
+    void needsFileRetryAfterCleanupRecovers() throws Exception {
+        UUID round = UUID.randomUUID();
+        long file = material("failed", null);
+        long cleanup = cleanupJob(11);
+        long processing = materialJob(file, round, "failed");
+        long rebuild = finishCollection(round);
+        breakGraph();
+        runUntilFailed(cleanup);
+
+        finish(UUID.randomUUID()).andExpect(status().isAccepted());
+        stubGraph(false);
+        runAll();
+        assertEquals("succeeded/", job(cleanup));
         assertEquals("failed", caseStatus());
-        assertFalse(graphRebuildJobWorker.settleNextStalledHandover());
+        assertEquals("failed/", job(processing));
+
+        // API-025 실패 파일 다시 처리
+        mvc.perform(post("/api/v1/handovers/{id}/materials/{material}/retry", handover, file).cookie(writer)
+                .header("Idempotency-Key", UUID.randomUUID())).andExpect(status().isAccepted());
+        assertEquals("waiting/", job(processing));
+        jdbc.update("update handover_materials set status = 'succeeded' where id = ?", file);
+        jdbc.update("update jobs set status = 'succeeded', finished_at = now() where id = ?", processing);
+        materialRoundService.settle(company, handover);
+        assertEquals("processing", caseStatus());
+        materialService.releaseReadyGraphRebuilds();
+        runAll();
+        assertEquals("succeeded/", job(rebuild));
+        assertEquals("completed", caseStatus());
+    }
+
+    @Test
+    @DisplayName("수집을 끝내기 전에 실패한 정리도 수집 끝내기가 다시 접수한다")
+    void requeuesCleanupThatFailedBeforeFinishing() throws Exception {
+        long cleanup = cleanupJob(11);
+        breakGraph();
+        runUntilFailed(cleanup);
+        assertEquals("collecting", caseStatus());
+
+        finish(UUID.randomUUID()).andExpect(status().isAccepted());
+        assertEquals("waiting/", job(cleanup));
+        stubGraph(false);
+        runAll();
+        materialService.releaseReadyGraphRebuilds();
+        runAll();
+        assertEquals("completed", caseStatus());
+    }
+
+    @Test
+    @DisplayName("동시에 수집을 끝내도 작업은 늘지 않고, 다른 건과 다른 회사의 실패는 건드리지 않는다")
+    void concurrentRequestsRequeueOnceWithinOwnHandover() throws Exception {
+        long cleanup = cleanupJob(11);
+        finish(UUID.randomUUID()).andExpect(status().isAccepted());
+        breakGraph();
+        runUntilFailed(cleanup);
+        long otherHandoverJob = failedJob(company, handover(company), 11L, null);
+        long otherCompanyJob = failedJob(otherCompany, handover(otherCompany), 11L, null);
+        List<Long> before = graphJobs();
+
+        Callable<Integer> request = () -> finish(UUID.randomUUID()).andReturn().getResponse().getStatus();
+        try (var executor = Executors.newFixedThreadPool(4)) {
+            for (var response : executor.invokeAll(List.of(request, request, request, request)))
+                assertEquals(202, response.get());
+        }
+
+        assertEquals(before, graphJobs());
+        assertEquals("waiting/", job(cleanup));
+        assertEquals("processing", caseStatus());
+        assertEquals("failed/GRAPH_STORE_UNAVAILABLE", job(otherHandoverJob));
+        assertEquals("failed/GRAPH_STORE_UNAVAILABLE", job(otherCompanyJob));
+    }
+
+    @Test
+    @DisplayName("같은 자료의 새 정리와 마무리가 성공하면 예전 실패 기록이 완료를 막지 않는다")
+    void laterSuccessForSameMaterialResolvesOldFailures() {
+        stubGraph(false);
+        long oldCleanup = failedJob(company, handover, 11L, null);
+        long oldRebuild = failedJob(company, handover, null, "{\"cleanupJobIds\": [\"" + oldCleanup + "\"]}");
+        jdbc.update("update jobs set finished_at = now() - interval '1 hour' where id in (?, ?)",
+                oldCleanup, oldRebuild);
+        jdbc.update("update handovers set material_status = 'processing' where id = ?", handover);
+
+        // 다른 자료의 성공은 이 실패를 해결하지 못한다
+        cleanupJob(12);
+        runAll();
+        assertEquals("failed", caseStatus());
+
+        jdbc.update("update handovers set material_status = 'processing' where id = ?", handover);
+        cleanupJob(11);
+        runAll();
+        // 정리는 복구됐지만 마무리 확인은 아직이다
+        assertEquals("failed", caseStatus());
+
+        long rebuild = finishCollection(UUID.randomUUID());
+        materialService.releaseReadyGraphRebuilds();
+        runAll();
+        assertEquals("succeeded/", job(rebuild));
+        assertEquals("failed/GRAPH_STORE_UNAVAILABLE", job(oldCleanup));
+        assertEquals("failed/GRAPH_STORE_UNAVAILABLE", job(oldRebuild));
+        assertEquals("completed", caseStatus());
     }
 
     // ---- 도우미 ----
@@ -273,6 +514,47 @@ class GraphRebuildJobIntegrationTest {
     private void stubGraph(boolean remaining) {
         doNothing().when(graphPersistenceService).deleteMaterialDrafts(any(), any());
         doReturn(remaining).when(graphPersistenceService).hasMaterialDrafts(eq(scope(company, handover)), any());
+    }
+
+    private void breakGraph() {
+        doThrow(new ServiceUnavailableException("down")).when(graphPersistenceService)
+                .deleteMaterialDrafts(any(), any());
+    }
+
+    // 다시 시도할 때까지 기다리는 시간을 건너뛴다
+    private void runUntilFailed(long job) {
+        for (int attempt = 0; attempt < 3; attempt++) {
+            jdbc.update("update jobs set run_at = now() where id = ? and status = 'waiting'", job);
+            runAll();
+        }
+        assertEquals("failed/GRAPH_STORE_UNAVAILABLE", job(job));
+    }
+
+    private ResultActions finish(UUID key) throws Exception {
+        return mvc.perform(post("/api/v1/handovers/{id}/collection/finish", handover).cookie(writer)
+                .header("Idempotency-Key", key));
+    }
+
+    private Cookie login(String email) throws Exception {
+        return mvc.perform(post("/api/v1/auth/login").contentType("application/json")
+                        .content("{\"email\":\"" + email + "\",\"password\":\"test\"}"))
+                .andExpect(status().isOk()).andReturn().getResponse().getCookie("nagalge_session");
+    }
+
+    // 책임자와 작성자(A)가 있는 건으로 만든다
+    private void joinHandover(long supervisor, String email) {
+        jdbc.update("insert into handover_access (company_id, handover_id, member_id, role)"
+                + " values (?, ?, ?, 'supervisor')", company, handover, supervisor);
+        long invitation = insert("""
+                insert into invitations (company_id, handover_id, role, email, status, token_hash, invited_by,
+                                         sent_at, expires_at, accepted_at, accepted_member_id)
+                values (?, ?, 'predecessor', ?, 'accepted', ?, ?, now(), now() + interval '24 hours', now(), ?)
+                returning id
+                """, company, handover, email, UUID.randomUUID().toString(), supervisor, member);
+        jdbc.update("""
+                insert into handover_access (company_id, handover_id, member_id, role, invitation_id)
+                values (?, ?, ?, 'predecessor', ?)
+                """, company, handover, member, invitation);
     }
 
     private void runAll() {
@@ -359,13 +641,35 @@ class GraphRebuildJobIntegrationTest {
                 """, company, handover, material, "cleanup/" + UUID.randomUUID());
     }
 
+    // material: 마무리 작업이면 null, payload: 정리 작업이면 null
+    private long failedJob(long company, long handover, Long material, String payload) {
+        return insert("""
+                insert into jobs (company_id, handover_id, kind, status, target_type, target_id, round_key, dedupe_key,
+                                  payload, attempts, error_code, finished_at)
+                values (?, ?, 'graph_build', 'failed', ?, ?, gen_random_uuid(), ?, cast(? as jsonb), 3,
+                        'GRAPH_STORE_UNAVAILABLE', now()) returning id
+                """, company, handover, material == null ? null : "material", material,
+                "failed/" + UUID.randomUUID(), payload == null ? "{}" : payload);
+    }
+
+    private long rebuildJob() {
+        return jdbc.queryForObject("select id from jobs where handover_id = ? and kind = 'graph_build'"
+                + " and target_type is null", Long.class, handover);
+    }
+
+    private List<Long> graphJobs() {
+        return jdbc.queryForList("select id from jobs where handover_id = ? and kind = 'graph_build' order by id",
+                Long.class, handover);
+    }
+
     // 수집 끝내기(API-024)처럼 마무리 작업을 등록하고 처리 중으로 바꾼다
     private long finishCollection(UUID round) {
         transactions.executeWithoutResult(status -> {
             assertEquals(1, handoverMaterialRepository.enqueueGraphRebuild(company, handover, round));
             jdbc.update("update handovers set material_status = 'processing' where id = ?", handover);
         });
-        return jdbc.queryForObject("select id from jobs where handover_id = ? and kind = 'graph_build' and round_key = ?",
+        return jdbc.queryForObject("select id from jobs where handover_id = ? and kind = 'graph_build'"
+                + " and round_key = ?",
                 Long.class, handover, round);
     }
 
