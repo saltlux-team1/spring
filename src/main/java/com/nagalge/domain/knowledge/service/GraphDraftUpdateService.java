@@ -8,18 +8,18 @@ import java.util.Optional;
 
 import com.nagalge.domain.knowledge.dto.GraphExtractionRequest.Scope;
 import com.nagalge.domain.knowledge.service.GraphPersistenceService.Source;
+import lombok.RequiredArgsConstructor;
 import org.neo4j.driver.Driver;
+import org.neo4j.driver.TransactionContext;
 import org.neo4j.driver.Value;
 import org.springframework.stereotype.Service;
 
+/** JOB-05의 최신본 확정과 작업본 수정 결과를 임시 그래프에 기록한다. */
 @Service
+@RequiredArgsConstructor
 public class GraphDraftUpdateService {
 
     private final Driver driver;
-
-    public GraphDraftUpdateService(Driver driver) {
-        this.driver = driver;
-    }
 
     public ApplyResult confirmLatest(Scope scope, LatestConfirmation confirmation) {
         var links = confirmation.candidateFactIds().stream().map(factId -> new FactLink(
@@ -38,7 +38,7 @@ public class GraphDraftUpdateService {
     }
 
     public Optional<LatestSelection> findLatest(Scope scope, String latestItemId) {
-        return find(scope, Kind.LATEST_CONFIRMATION, latestItemId).flatMap(change -> change.facts().stream()
+        return findAppliedChange(scope, Kind.LATEST_CONFIRMATION, latestItemId).flatMap(change -> change.facts().stream()
                 .filter(fact -> fact.role() == Role.LATEST)
                 .findFirst()
                 .map(latest -> new LatestSelection(change.savedVersion(), latest.material(),
@@ -47,7 +47,7 @@ public class GraphDraftUpdateService {
     }
 
     public Optional<DraftWorkAnswer> findWorkEdit(Scope scope, String questionId) {
-        return find(scope, Kind.WORK_EDIT, questionId)
+        return findAppliedChange(scope, Kind.WORK_EDIT, questionId)
                 .filter(change -> !change.value().isEmpty())
                 .map(change -> new DraftWorkAnswer(change.savedVersion(), change.value(),
                         new AuthorSource(change.workItemId(), change.authorId()),
@@ -56,8 +56,14 @@ public class GraphDraftUpdateService {
     }
 
     private ApplyResult apply(
-            Scope scope, Kind kind, String targetId, long savedVersion,
-            String workItemId, String authorId, String value, List<FactLink> links
+            Scope scope,
+            Kind kind,
+            String targetId,
+            long savedVersion,
+            String workItemId,
+            String authorId,
+            String value,
+            List<FactLink> links
     ) {
         if (savedVersion < 0) {
             throw new IllegalArgumentException("savedVersion must be nonnegative");
@@ -71,9 +77,9 @@ public class GraphDraftUpdateService {
                 .map(link -> Map.of("factId", link.factId(), "role", link.role().name())).toList());
 
         try (var session = driver.session()) {
-            return session.executeWrite(tx -> {
-                // Lock the same target for new, repeated and out-of-order jobs.
-                var current = tx.run("""
+            return session.executeWrite(transaction -> {
+                // 동시 실행과 늦게 도착한 작업도 같은 대상을 잠근 뒤 저장 버전을 비교한다.
+                long current = transaction.run("""
                         MERGE (change:DraftGraphUpdate {
                             companyId: $companyId, handoverId: $handoverId, kind: $kind, targetId: $targetId
                         })
@@ -88,55 +94,73 @@ public class GraphDraftUpdateService {
                 }
 
                 if (!links.isEmpty()) {
-                    var verified = tx.run("""
-                            UNWIND $links AS link
-                            MATCH (fact:DraftFact {companyId: $companyId, handoverId: $handoverId, factId: link.factId})
-                            WHERE EXISTS {
-                                MATCH (fact)-[:SUPPORTED_BY]->(chunk:Chunk {
-                                    companyId: $companyId, handoverId: $handoverId, materialId: fact.materialId
-                                })
-                            }
-                            RETURN count(DISTINCT fact) AS facts, collect(DISTINCT fact.questionId) AS questions
-                            """, parameters).single();
-                    var questions = verified.get("questions").asList(Value::asString);
-                    if (verified.get("facts").asInt() != links.size() || questions.size() != 1
-                            || (kind == Kind.WORK_EDIT && !questions.getFirst().equals(targetId))) {
-                        throw new IllegalArgumentException("Draft evidence must be valid and belong to the same question and scope");
-                    }
+                    validateDraftEvidence(transaction, parameters, kind, targetId, links.size());
                 }
 
-                int linked = tx.run("""
-                        MATCH (change:DraftGraphUpdate {
-                            companyId: $companyId, handoverId: $handoverId, kind: $kind, targetId: $targetId
-                        })
-                        SET change.savedVersion = $savedVersion, change.workItemId = $workItemId,
-                            change.authorId = $authorId, change.value = $value
-                        WITH change
-                        OPTIONAL MATCH (change)-[prior:DRAFT_EVIDENCE]->(:DraftFact {
-                            companyId: $companyId, handoverId: $handoverId
-                        })
-                        WITH change, collect(prior) AS oldLinks
-                        FOREACH (prior IN oldLinks | DELETE prior)
-                        WITH change
-                        UNWIND $links AS link
-                        MATCH (fact:DraftFact {companyId: $companyId, handoverId: $handoverId, factId: link.factId})
-                        WHERE EXISTS {
-                            MATCH (fact)-[:SUPPORTED_BY]->(chunk:Chunk {
-                                companyId: $companyId, handoverId: $handoverId, materialId: fact.materialId
-                            })
-                        }
-                        MERGE (change)-[:DRAFT_EVIDENCE {role: link.role}]->(fact)
-                        RETURN count(fact) AS linked
-                        """, parameters).single().get("linked").asInt();
-                if (linked != links.size()) {
-                    throw new IllegalStateException("Draft evidence changed while applying the update");
-                }
+                replaceDraftEvidence(transaction, parameters, links.size());
                 return ApplyResult.APPLIED;
             });
         }
     }
 
-    private Optional<AppliedChange> find(Scope scope, Kind kind, String targetId) {
+    private static void validateDraftEvidence(
+            TransactionContext transaction,
+            Map<String, Object> parameters,
+            Kind kind,
+            String targetId,
+            int expectedCount
+    ) {
+        var verified = transaction.run("""
+                UNWIND $links AS link
+                MATCH (fact:DraftFact {companyId: $companyId, handoverId: $handoverId, factId: link.factId})
+                WHERE EXISTS {
+                    MATCH (fact)-[:SUPPORTED_BY]->(chunk:Chunk {
+                        companyId: $companyId, handoverId: $handoverId, materialId: fact.materialId
+                    })
+                }
+                RETURN count(DISTINCT fact) AS facts, collect(DISTINCT fact.questionId) AS questions
+                """, parameters).single();
+        List<String> questionIds = verified.get("questions").asList(Value::asString);
+        if (verified.get("facts").asInt() != expectedCount || questionIds.size() != 1
+                || (kind == Kind.WORK_EDIT && !questionIds.getFirst().equals(targetId))) {
+            throw new IllegalArgumentException("Draft evidence must be valid and belong to the same question and scope");
+        }
+    }
+
+    private static void replaceDraftEvidence(
+            TransactionContext transaction,
+            Map<String, Object> parameters,
+            int expectedCount
+    ) {
+        int linked = transaction.run("""
+                MATCH (change:DraftGraphUpdate {
+                    companyId: $companyId, handoverId: $handoverId, kind: $kind, targetId: $targetId
+                })
+                SET change.savedVersion = $savedVersion, change.workItemId = $workItemId,
+                    change.authorId = $authorId, change.value = $value
+                WITH change
+                OPTIONAL MATCH (change)-[prior:DRAFT_EVIDENCE]->(:DraftFact {
+                    companyId: $companyId, handoverId: $handoverId
+                })
+                WITH change, collect(prior) AS oldLinks
+                FOREACH (prior IN oldLinks | DELETE prior)
+                WITH change
+                UNWIND $links AS link
+                MATCH (fact:DraftFact {companyId: $companyId, handoverId: $handoverId, factId: link.factId})
+                WHERE EXISTS {
+                    MATCH (fact)-[:SUPPORTED_BY]->(chunk:Chunk {
+                        companyId: $companyId, handoverId: $handoverId, materialId: fact.materialId
+                    })
+                }
+                MERGE (change)-[:DRAFT_EVIDENCE {role: link.role}]->(fact)
+                RETURN count(fact) AS linked
+                """, parameters).single().get("linked").asInt();
+        if (linked != expectedCount) {
+            throw new IllegalStateException("Draft evidence changed while applying the update");
+        }
+    }
+
+    private Optional<AppliedChange> findAppliedChange(Scope scope, Kind kind, String targetId) {
         return driver.executableQuery("""
                 MATCH (change:DraftGraphUpdate {
                     companyId: $companyId, handoverId: $handoverId, kind: $kind, targetId: $targetId
@@ -156,11 +180,11 @@ public class GraphDraftUpdateService {
                 """).withParameters(parameters(scope, kind, targetId)).execute().records().stream().findFirst()
                 .map(row -> new AppliedChange(row.get("savedVersion").asLong(), row.get("value").asString(null),
                         row.get("workItemId").asString(null), row.get("authorId").asString(null),
-                        row.get("facts").asList(GraphDraftUpdateService::referencedFact).stream()
+                        row.get("facts").asList(GraphDraftUpdateService::toReferencedFact).stream()
                                 .filter(fact -> !fact.material().sources().isEmpty()).toList()));
     }
 
-    private static ReferencedFact referencedFact(Value fact) {
+    private static ReferencedFact toReferencedFact(Value fact) {
         var sources = fact.get("sources").asList(source -> new Source(
                 source.get("chunkId").asString(), source.get("fileName").asString(),
                 source.get("location").asString(), source.get("fileDate").asString(null),
