@@ -11,6 +11,7 @@ import com.nagalge.domain.knowledge.dto.GraphExtractionRequest;
 import com.nagalge.domain.knowledge.dto.GraphExtractionResponse;
 import com.nagalge.domain.knowledge.service.GraphPersistenceService.MaterialSource;
 import com.nagalge.domain.knowledge.service.GraphPersistenceService.SaveResult;
+import com.nagalge.domain.material.exception.MaterialProcessException;
 import org.springframework.http.HttpStatus;
 import org.springframework.http.MediaType;
 import org.springframework.http.client.JdkClientHttpRequestFactory;

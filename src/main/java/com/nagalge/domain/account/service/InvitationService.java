@@ -216,7 +216,7 @@ public class InvitationService {
     }
 
     public List<Invite> list(Member m, String id) {
-        return invites.findBySenderOrderById(m).stream()
+        return invites.findOpenBySender(Long.parseLong(m.id())).stream()
                 .filter(i -> !m.ended() && (id == null || id.equals(i.caseId)))
                 .map(i -> i.view(sessions.now()))
                 .toList();

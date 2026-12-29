@@ -66,8 +66,10 @@ nagalge:
   admin:
     email: ${NAGALGE_ADMIN_EMAIL:}
     password: ${NAGALGE_ADMIN_PASSWORD:}
-  # 자료 원본을 저장하는 폴더
+  # 자료 원본을 저장하는 곳
   storage:
+    type: ${NAGALGE_STORAGE_TYPE:local}       # local은 아래 폴더, s3는 아래 버킷에 저장한다
+    bucket: ${NAGALGE_STORAGE_BUCKET:}
     dir: ${NAGALGE_STORAGE_DIR:${java.io.tmpdir}/nagalge-materials}
   internal:
     ai-service-token: ${AI_SERVICE_TOKEN:}
@@ -87,6 +89,16 @@ nagalge:
     chunk-overlap: 100   # 앞 조각과 겹치는 글자 수
     # 처리를 마친 원본을 지울지. 되살릴 수 없으므로 그래프 추출을 붙이고 확인한 뒤 true로 바꾼다
     delete-originals: ${MATERIAL_DELETE_ORIGINALS:false}
+  # 종료한 건의 데이터 삭제 (JOB-09). 끄면 접근만 막히고 데이터가 남으므로 운영에서는 끄지 않는다
+  close:
+    enabled: true
+    poll-interval: 5s
+    due-interval: 30s        # 종료일이 된 건을 찾는 간격 (JOB-13). enabled와 상관없이 돈다
+    lease: 5m                # 아래 응답 제한 시간보다 길게 둔다
+    trace-read-timeout: 60s  # IAPI-011 응답 제한 시간
+  # 1년 지난 감사 기록과 지표 삭제 (JOB-14). 한국 시간 매일 04:00
+  retention:
+    cron: "0 0 4 * * *"
   # 글자 뽑기 도구. tools/kordoc에서 npm ci로 설치한다
   kordoc:
     node: ${NODE_COMMAND:node}

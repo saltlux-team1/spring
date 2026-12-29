@@ -1,6 +1,8 @@
 package com.nagalge.domain.document.service;
 
+import com.nagalge.domain.aicall.repository.AiCallRepository;
 import com.nagalge.domain.document.dto.FollowupAiDto.FollowupResult;
+import com.nagalge.domain.document.dto.FollowupAiDto.PlannedFollowups;
 import com.nagalge.domain.document.repository.FollowupItemRepository;
 import com.nagalge.domain.document.repository.FollowupItemRepository.Item;
 import com.nagalge.domain.document.repository.FollowupJobRepository;
@@ -28,8 +30,9 @@ public class FollowupResultService {
 
     private final FollowupJobRepository followupJobRepository;
     private final FollowupItemRepository followupItemRepository;
+    private final AiCallRepository aiCallRepository;
 
-    /** AI 응답을 저장하고 작업을 성공으로 마친다. 중간에 실패하면 전부 취소된다 */
+    /** AI 응답과 호출 기록을 저장하고 작업을 성공으로 마친다. 중간에 실패하면 전부 취소된다 */
     @Transactional
     public void save(FollowupRun run) {
         ClaimedFollowupJob job = run.job();
@@ -48,6 +51,7 @@ public class FollowupResultService {
         }
 
         if (!followupJobRepository.markSucceeded(job.id(), job.leaseToken())) throw staleResult();
+        saveAiCalls(job, run.response());
     }
 
     // 건을 먼저 잠근 뒤 반려본을 확인해야 저장하는 사이에 새 승인 요청이 끼어들지 않는다
@@ -73,6 +77,15 @@ public class FollowupResultService {
 
         List<Long> chunkIds = result.sourceChunkIds().stream().map(this::parseId).distinct().toList();
         return followupItemRepository.fill(job.companyId(), job.handoverId(), item, result.content(), chunkIds);
+    }
+
+    private void saveAiCalls(ClaimedFollowupJob job, PlannedFollowups response) {
+        aiCallRepository.save(
+                job.companyId(),
+                job.handoverId(),
+                null,    // 베타봇 대화가 아니다
+                response.aiCalls(),
+                response.toolCalls());
     }
 
     // 일부만 저장되지 않게 응답 형식을 저장 전에 모두 확인한다

@@ -10,12 +10,10 @@ import com.nagalge.domain.form.entity.FormVersion;
 import com.nagalge.domain.form.service.FormService;
 import com.nagalge.domain.handover.dto.HandoverDto.*;
 import com.nagalge.domain.handover.entity.*;
-import com.nagalge.domain.handover.repository.HandoverMetricRepository;
-import com.nagalge.domain.handover.repository.HandoverRepository;
+import com.nagalge.domain.handover.repository.*;
 import com.nagalge.domain.notification.service.NotificationService;
 import com.nagalge.global.exception.BusinessException;
 
-import org.springframework.scheduling.annotation.Scheduled;
 import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Transactional;
 
@@ -31,7 +29,7 @@ public class HandoverService implements CaseAccess {
     private final NotificationService notifications;
     private final AuditService audit;
     private final FormService forms;
-    private final List<CaseCleanup> cleaners;
+    private final CloseJobRepository closeJobRepository;
     private final HandoverMetricRepository metrics;
 
     public HandoverService(
@@ -41,7 +39,8 @@ public class HandoverService implements CaseAccess {
             NotificationService notifications,
             AuditService audit,
             FormService forms,
-            HandoverMetricRepository metrics, List<CaseCleanup> cleaners) {
+            HandoverMetricRepository metrics,
+            CloseJobRepository closeJobRepository) {
         this.metrics = metrics;
         this.sessions = sessions;
         this.cases = cases;
@@ -49,7 +48,7 @@ public class HandoverService implements CaseAccess {
         this.notifications = notifications;
         this.audit = audit;
         this.forms = forms;
-        this.cleaners = cleaners;
+        this.closeJobRepository = closeJobRepository;
     }
 
     private FormVersion validate(Member owner, Create body) {
@@ -339,7 +338,7 @@ public class HandoverService implements CaseAccess {
         if (audit.wasDeleted(m, id, key)) return;
         Handover h = owned(id, m);
         if (h.approved != null) throw new BusinessException(ALREADY_APPROVED);
-        close(h, m, "before_approval", key);
+        close(h, m, CloseJobRepository.BEFORE_APPROVAL, key);
     }
 
     // 직접 작성에서 기존 작성자의 회원 행을 수정하므로 건을 회원 행보다 먼저 잠근다.
@@ -348,9 +347,13 @@ public class HandoverService implements CaseAccess {
         cases.lockHandover(Sessions.parseId(id));
     }
 
+    // '건 종료' 커맨드 (API-019·JOB-13). 접근을 끝내고 남길 기록을 저장한 뒤 삭제 작업(JOB-09)을 접수한다.
+    // 하나라도 실패하면 모두 되돌려 건이 그대로 남는다. 데이터는 CasePurge가 지운다
     private void close(Handover h, Member actor, String reason, UUID requestKey) {
         var now = sessions.now();
         String company = h.company.id(), id = h.id();
+        long companyId = Long.parseLong(company);
+        long handoverId = Long.parseLong(id);
         audit.record(actor, company, "deleted", id, "handover", id, requestKey);
         for (HandoverAccess target : h.current()) end(h, actor, target, reason);
         notifications.cancel(id, false);
@@ -359,22 +362,22 @@ public class HandoverService implements CaseAccess {
                     List.of(h.snapshot().writer().email(), h.snapshot().successor().email()))
                 notifications.enqueue(
                         company, id, "closed", null, null, null, email, now, now);
-        metrics.save(new HandoverMetric(company, id, h.opened, h.approved, now));
-        for (var cleaner : cleaners)
-            cleaner.clean(new CaseCleanup.Closed(company, id, reason, h.opened, h.approved, now));
-        // 접근 권한이 수락한 초대를 가리키므로 권한 행을 먼저 지운 뒤 초대와 건을 지운다
-        h.access.clear();
-        h.forgetInvitations();
-        cases.flush();
-        invitations.remove(id);
+        metrics.capture(companyId, handoverId, now);
         sessions.forgetCase(id);
-        cases.delete(h);
+        h.close();
+        cases.flush();
+        closeJobRepository.stopOthers(companyId, handoverId);
+        closeJobRepository.enqueue(companyId, handoverId, reason);
     }
 
-    @Scheduled(fixedDelay = 30000)
-    public void expire() {
-        for (Handover h : cases.findByDueLessThanEqual(sessions.now()))
-            if (!h.active(sessions.now()))
-                close(h, null, h.declared == null ? "deadline" : "declared", null);
+    // 종료일이 된 건 하나를 종료한다 (JOB-13). 목록을 읽은 뒤 바뀌었을 수 있어 잠그고 다시 확인한다.
+    // 이미 종료했거나 아직 기한이 아니면 false
+    public boolean closeDue(long id) {
+        cases.lockHandover(id);
+        Handover h = cases.findById(id).orElse(null);
+        if (h == null || h.closed() || h.due == null || h.due.isAfter(sessions.now())) return false;
+        String reason = h.declared == null ? CloseJobRepository.DEADLINE : CloseJobRepository.DECLARED;
+        close(h, null, reason, null);
+        return true;
     }
 }

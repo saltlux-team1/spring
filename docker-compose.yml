@@ -19,6 +19,7 @@ services:
     container_name: nagalge-test-db
     profiles: [test]
     image: pgvector/pgvector:pg17
+    command: postgres -c max_connections=300
     environment:
       <<: *credentials
       POSTGRES_DB: ${DB_NAME:?}_test

@@ -16,7 +16,10 @@ public interface HandoverRepository extends JpaRepository<Handover, Long> {
     Long lockHandover(long id);
 
     List<Handover> findByCompanyIdOrderById(Long companyId);
-    List<Handover> findByDueLessThanEqual(OffsetDateTime now);
+
+    // 종료일이 됐지만 아직 종료하지 않은 건. 평가 전용 건은 종료일을 가질 수 없어 나오지 않는다
+    @Query("select h.id from Handover h where h.due <= :now and h.status <> 'closed' order by h.due, h.id")
+    List<Long> findDueIds(OffsetDateTime now);
 
     interface FailedJob {
         String getJobId();
