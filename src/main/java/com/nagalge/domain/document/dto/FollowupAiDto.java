@@ -1,6 +1,7 @@
 package com.nagalge.domain.document.dto;
 
-import tools.jackson.databind.JsonNode;
+import com.nagalge.domain.aicall.dto.AiCallDto.AiCall;
+import com.nagalge.domain.aicall.dto.AiCallDto.ToolCall;
 
 import java.util.List;
 
@@ -40,9 +41,15 @@ public class FollowupAiDto {
     public record PlannedFollowups(
             String conversationId,
             List<FollowupResult> results,   // 근거가 충돌한 항목은 없을 수 있다
-            List<JsonNode> aiCalls,
-            List<JsonNode> toolCalls
-    ) {}
+            List<AiCall> aiCalls,
+            List<ToolCall> toolCalls
+    ) {
+        // AI 서버가 호출 기록을 빠뜨려도 결과는 저장할 수 있게 한다
+        public PlannedFollowups {
+            aiCalls = aiCalls == null ? List.of() : aiCalls;
+            toolCalls = toolCalls == null ? List.of() : toolCalls;
+        }
+    }
 
     /** 항목 하나를 채우거나 물어보는 결과 */
     public record FollowupResult(

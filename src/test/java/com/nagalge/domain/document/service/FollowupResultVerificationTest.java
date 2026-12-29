@@ -1,5 +1,7 @@
 package com.nagalge.domain.document.service;
 
+import com.nagalge.domain.aicall.dto.AiCallDto.AiCall;
+import com.nagalge.domain.aicall.dto.AiCallDto.ToolCall;
 import com.nagalge.domain.document.repository.FollowupItemRepository;
 import com.nagalge.domain.document.repository.FollowupJobRepository;
 import com.nagalge.domain.document.dto.FollowupAiDto.PlannedFollowups;
@@ -8,19 +10,25 @@ import com.nagalge.domain.document.service.FollowupJobWorker.FollowupRun;
 import com.nagalge.domain.document.service.FollowupResultService.RejectedFollowupResult;
 import org.junit.jupiter.api.AfterEach;
 import org.junit.jupiter.api.BeforeEach;
+import org.junit.jupiter.api.DisplayName;
 import org.junit.jupiter.api.Test;
 import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.boot.test.context.SpringBootTest;
 import org.springframework.jdbc.core.JdbcTemplate;
 
+import java.math.BigDecimal;
 import java.time.Duration;
+import java.time.OffsetDateTime;
 import java.util.List;
+import java.util.Map;
 import java.util.UUID;
 
 import static org.junit.jupiter.api.Assertions.*;
 
 @SpringBootTest
 class FollowupResultVerificationTest {
+    private static final OffsetDateTime CALLED_AT = OffsetDateTime.parse("2026-12-29T13:00:00+09:00");
+
     @Autowired JdbcTemplate jdbc;
     @Autowired FollowupJobRepository jobs;
     @Autowired FollowupItemRepository items;
@@ -191,6 +199,28 @@ class FollowupResultVerificationTest {
     }
 
     @Test
+    @DisplayName("보완 질문 결과와 함께 AI 호출과 도구 호출 기록을 저장한다")
+    void savesAiCallsWithResult() {
+        long asked = item(1, "");
+
+        results.save(emptyRun(ask(asked, "담당자는 누구인가요?")));
+
+        assertEquals(1, savedToolCalls());
+    }
+
+    @Test
+    @DisplayName("결과를 저장하지 못하면 AI 호출 기록도 남기지 않는다")
+    void savesNoAiCallsWhenResultIsRejected() {
+        long asked = item(1, "");
+        var run = emptyRun(ask(asked, "담당자는 누구인가요?"));
+        jdbc.update("update jobs set lease_token = ? where handover_id = ?", UUID.randomUUID(), handover);
+
+        assertThrows(RejectedFollowupResult.class, () -> results.save(run));
+
+        assertEquals(0, count("select count(*) from ai_calls where handover_id = ?", handover));
+    }
+
+    @Test
     void rejectsMalformedResponse() {
         long first = item(1, "");
         jobs.enqueueForEmptyItems(company, handover, UUID.randomUUID());
@@ -220,7 +250,7 @@ class FollowupResultVerificationTest {
         var job = jobs.claimNext(Duration.ofMinutes(2)).orElseThrow();
         assertEquals(handover, job.handoverId());
         return new FollowupRun(job, items.findItems(company, handover),
-                new PlannedFollowups("verification", List.of(answers), List.of(), List.of()));
+                new PlannedFollowups("verification", List.of(answers), List.of(aiCall()), List.of(toolCall())));
     }
 
     private FollowupResult fill(long item, String content, long chunkId) {
@@ -273,11 +303,30 @@ class FollowupResultVerificationTest {
         return jdbc.queryForObject(sql, Integer.class, args);
     }
 
+    // 보완 질문의 AI 호출에 연결되어 저장된 도구 호출 수
+    private int savedToolCalls() {
+        return count("""
+                select count(*) from ai_calls c join ai_tool_calls t on t.ai_call_id = c.id
+                where c.handover_id = ? and c.purpose = 'followup' and c.message_id is null
+                """, handover);
+    }
+
     private String text(String column, long item) {
         return jdbc.queryForObject("select " + column + " from work_items where id = ?", String.class, item);
     }
 
     private String jobStatus() {
         return jdbc.queryForObject("select status from jobs where handover_id = ?", String.class, handover);
+    }
+
+    private static AiCall aiCall() {
+        return new AiCall(
+                "c1", "followup", "model", "followup-1", "none", CALLED_AT, 1300, 90, 0, 0,
+                new BigDecimal("0.006"), null, 3200, "success", null, "trace");
+    }
+
+    private static ToolCall toolCall() {
+        return new ToolCall(
+                "c1", "verification", "find_evidence", "chunk:1", Map.of("limit", 20), "success", CALLED_AT);
     }
 }
