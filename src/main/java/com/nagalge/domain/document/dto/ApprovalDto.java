@@ -7,7 +7,7 @@ import com.nagalge.domain.account.service.Sessions.CaseResult;
 import java.time.OffsetDateTime;
 import java.util.List;
 
-// API-033 승인 요청 응답, API-036 승인 응답
+/** API-033 승인 요청 응답, API-036 승인 응답 */
 public class ApprovalDto {
 
     public record Requested(

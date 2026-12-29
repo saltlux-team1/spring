@@ -20,7 +20,7 @@ import java.util.UUID;
 @RequiredArgsConstructor
 public class ApprovalController {
 
-    private final ApprovalService service;
+    private final ApprovalService approvalService;
     private final ApprovalRequestService approvalRequestService;
 
     /** API-033 승인 요청 */
@@ -38,7 +38,7 @@ public class ApprovalController {
         return ResponseEntity.status(status).body(requested);
     }
 
-    // API-036 승인
+    /** API-036 승인 */
     @PostMapping("/{requestId}/approve")
     @Operation(operationId = "approve", summary = "승인")
     public Approved approve(
@@ -47,6 +47,6 @@ public class ApprovalController {
             @PathVariable String requestId,
             @RequestHeader("Idempotency-Key") UUID key) {
 
-        return service.approve(token, handoverId, requestId, key);
+        return approvalService.approve(token, handoverId, requestId, key);
     }
 }

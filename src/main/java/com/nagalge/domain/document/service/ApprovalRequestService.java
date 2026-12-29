@@ -53,7 +53,6 @@ public class ApprovalRequestService {
     private static final String DRAFTING = "drafting";
     private static final String PENDING = "approval_pending";
     private static final String PROCESSING = "processing";
-    private static final String REQUESTED = "requested";
     private static final String MATERIAL_VALUE = "material_value";
     private static final ZoneOffset KST = ZoneOffset.ofHours(9);
 
@@ -128,7 +127,8 @@ public class ApprovalRequestService {
     private ApprovalRequest findPending(Handover handover) {
 
         return approvalRequestRepository
-                .findFirstByHandoverIdAndStatusOrderByRequestNoDesc(Long.valueOf(handover.id()), REQUESTED)
+                .findFirstByHandoverIdAndStatusOrderByRequestNoDesc(
+                        Long.valueOf(handover.id()), ApprovalRequest.REQUESTED)
                 .orElseThrow(() -> new BusinessException(ALREADY_CHANGED));
     }
 
