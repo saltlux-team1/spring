@@ -120,7 +120,7 @@ class ContextIntegrationTest {
 
     // 종료를 확정한 건의 데이터를 지운다 (JOB-09가 하는 일)
     private void purge(String id) {
-        assertTrue(repository.find(id).closed());
+        assertTrue(repository.find(id).isClosed());
         purge.purge(owner.company.id(), id, "before_approval");
     }
 

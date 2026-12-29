@@ -24,18 +24,6 @@ import java.util.*;
 @Service
 @Transactional
 public class HandoverService implements CaseAccess {
-    // 역할
-    private static final String COMPANY_ADMIN = "company_admin";
-    private static final String SUPERVISOR = "supervisor";
-    private static final String PREDECESSOR = "predecessor";
-    private static final String SUCCESSOR = "successor";
-    // 건의 상태
-    private static final String DRAFTING = "drafting";
-    private static final String PENDING = "approval_pending";
-    private static final String APPROVED = "approved";
-    // 자료의 상태
-    private static final String PROCESSING = "processing";
-
     private static final String DIRECT_WRITE = "direct_write";    // 감사 기록의 행동과 접근이 끝난 이유에 같이 쓴다
     private static final String ALREADY_DONE = "already_done";
     private static final int CLOSE_AFTER_DECLARATION_DAYS = 7;
@@ -104,7 +92,7 @@ public class HandoverService implements CaseAccess {
     /** API-014 인수인계 건 생성 */
     public Created create(String memberId, UUID key, Create body) {
         Member owner = sessions.current(memberId);
-        owner.require(SUPERVISOR);
+        owner.checkRole(Member.SUPERVISOR);
         return sessions.once(
                 owner,
                 "createCase",
@@ -133,19 +121,19 @@ public class HandoverService implements CaseAccess {
                                     owner,
                                     owner.company,
                                     body.successor().email(),
-                                    SUCCESSOR,
+                                    HandoverAccess.SUCCESSOR,
                                     handover.id());
-                    return new Created(handover.summary(SUPERVISOR), List.of(writer, successor));
+                    return new Created(handover.summary(Member.SUPERVISOR), List.of(writer, successor));
                 });
     }
 
     public boolean canJoin(String id, String role, Member.Company company) {
         var handover = handoverRepository.find(id);
         return handover != null
-                && handover.active(sessions.now())
+                && handover.isActive(sessions.now())
                 && handover.company.id().equals(company.id())
-                && (role.equals(SUCCESSOR)
-                        || !handover.direct() && role.equals(handover.snapshot().writer().role()));
+                && (role.equals(HandoverAccess.SUCCESSOR)
+                        || !handover.isDirect() && role.equals(handover.snapshot().writer().role()));
     }
 
     public void join(String id, String role, Member member, String invitationId) {
@@ -157,7 +145,7 @@ public class HandoverService implements CaseAccess {
             throw new BusinessException(INVITATION_USED);
         }
         String email =
-                role.equals(SUCCESSOR)
+                role.equals(HandoverAccess.SUCCESSOR)
                         ? handover.snapshot().successor().email()
                         : handover.snapshot().writer().email();
         if (!member.email.equalsIgnoreCase(email)) {
@@ -165,17 +153,17 @@ public class HandoverService implements CaseAccess {
         }
         auditService.record(member, member.company.id(), "access_granted", id, "handover_access", member.id());
         handover.access.add(new HandoverAccess(handover, member, role, invitationId));
-        if (handover.due != null && role.equals(SUCCESSOR)) remind(handover, member);
+        if (handover.due != null && role.equals(HandoverAccess.SUCCESSOR)) remind(handover, member);
     }
 
     private List<Handover> findCompanyHandovers(Member member) {
-        return member.company == null || member.ended() ? List.of()
+        return member.company == null || member.isEnded() ? List.of()
                 : handoverRepository.findByCompanyIdOrderById(Long.valueOf(member.company.id()));
     }
 
     public List<CaseRole> roles(Member member) {
         return findCompanyHandovers(member).stream()
-                .filter(handover -> handover.active(sessions.now()) && handover.role(member) != null)
+                .filter(handover -> handover.isActive(sessions.now()) && handover.role(member) != null)
                 .map(handover -> new CaseRole(handover.id(), handover.role(member), handover.status))
                 .toList();
     }
@@ -185,10 +173,10 @@ public class HandoverService implements CaseAccess {
         Member member = sessions.current(memberId);
         var result = new ArrayList<Summary>();
         for (Handover handover : findCompanyHandovers(member)) {
-            if (!handover.active(sessions.now())) continue;
+            if (!handover.isActive(sessions.now())) continue;
             String role = handover.role(member);
-            if (role == null && member.has(COMPANY_ADMIN) && member.company.id().equals(handover.company.id())) {
-                role = COMPANY_ADMIN;
+            if (role == null && member.has(Member.COMPANY_ADMIN) && member.company.id().equals(handover.company.id())) {
+                role = Member.COMPANY_ADMIN;
             }
             if (role != null) result.add(handover.summary(role));
         }
@@ -197,7 +185,7 @@ public class HandoverService implements CaseAccess {
 
     private Handover findVisible(String id, Member member) {
         Handover handover = handoverRepository.find(id);
-        if (handover == null || !handover.active(sessions.now()) || handover.role(member) == null) {
+        if (handover == null || !handover.isActive(sessions.now()) || handover.role(member) == null) {
             throw new BusinessException(NOT_FOUND);
         }
         return handover;
@@ -214,7 +202,7 @@ public class HandoverService implements CaseAccess {
         Member member = sessions.current(memberId);
         Handover handover = findVisible(id, member);
         boolean owner = member.equals(handover.owner());
-        boolean successor = handover.role(member).equals(SUCCESSOR);
+        boolean successor = handover.role(member).equals(HandoverAccess.SUCCESSOR);
         List<Participant> participants =
                 owner
                         ? invitationService.list(member, id).stream()
@@ -225,19 +213,19 @@ public class HandoverService implements CaseAccess {
                                                         invitation.email(),
                                                         invitation.id(),
                                                         invitation.status(),
-                                                        handover.direct()
+                                                        handover.isDirect()
                                                                 && !invitation.role()
-                                                                        .equals(SUCCESSOR)))
+                                                                        .equals(HandoverAccess.SUCCESSOR)))
                                 .toList()
                         : List.of();
         return new Detail(
                 handover.summary(handover.role(member)),
-                successor ? null : handover.direct(),
+                successor ? null : handover.isDirect(),
                 successor ? null : handover.materialStatus,
                 participants,
                 successor
                         ? List.of()
-                        : handoverRepository.failures(Sessions.parseId(id)).stream()
+                        : handoverRepository.findFailures(Sessions.parseId(id)).stream()
                                 .map(failedJob -> new Failure(failedJob.getJobId(), failedJob.getCode()))
                                 .toList(),
                 owner ? handover.declaration(sessions.now()) : null);
@@ -247,7 +235,7 @@ public class HandoverService implements CaseAccess {
         auditService.record(
                 actor, handover.company.id(), "access_ended", handover.id(), "handover_access", target.member.id());
         target.end(sessions.now(), reason);
-        if (target.role.equals(PREDECESSOR)) target.member.endAccess(sessions.now());
+        if (target.role.equals(HandoverAccess.PREDECESSOR)) target.member.endAccess(sessions.now());
     }
 
     /** API-017 직접 작성 전환 */
@@ -262,9 +250,11 @@ public class HandoverService implements CaseAccess {
                 null,
                 ChangedHandover.class,
                 () -> {
-                    if (handover.direct()) return toAlreadyDone(handover);
-                    if (handover.status.equals(PENDING)) throw new BusinessException(APPROVAL_PENDING);
-                    if (!handover.status.equals(DRAFTING)) throw new BusinessException(HANDOVER_NOT_DRAFTING);
+                    if (handover.isDirect()) return toAlreadyDone(handover);
+                    if (handover.status.equals(Handover.APPROVAL_PENDING)) {
+                        throw new BusinessException(APPROVAL_PENDING);
+                    }
+                    if (!handover.status.equals(Handover.DRAFTING)) throw new BusinessException(HANDOVER_NOT_DRAFTING);
                     auditService.record(member, member.company.id(), DIRECT_WRITE, id, "handover", id);
                     for (HandoverAccess target : handover.current()) {
                         if (target.role.equals(handover.snapshot().writer().role())) {
@@ -273,7 +263,7 @@ public class HandoverService implements CaseAccess {
                     }
                     handover.writeDirectly(sessions.now());
                     invitationService.revokeWriter(id);
-                    return new ChangedHandover(handover.summary(SUPERVISOR), null);
+                    return new ChangedHandover(handover.summary(Member.SUPERVISOR), null);
                 });
     }
 
@@ -293,40 +283,42 @@ public class HandoverService implements CaseAccess {
                     var now = sessions.now();
                     if (handover.approved == null) throw new BusinessException(NOT_APPROVED);
                     // 평가 전용 건은 종료할 수 없다
-                    if (handover.evaluation()) throw new BusinessException(FORBIDDEN);
+                    if (handover.isEvaluation()) throw new BusinessException(FORBIDDEN);
                     if (!handover.declaration(now).canDeclare()) throw new BusinessException(CLOSE_WINDOW_PASSED);
                     handover.declared = now;
                     handover.due = now.plusDays(CLOSE_AFTER_DECLARATION_DAYS);
                     schedule(handover);
-                    return new ChangedHandover(handover.summary(SUPERVISOR), null);
+                    return new ChangedHandover(handover.summary(Member.SUPERVISOR), null);
                 });
     }
 
     private ChangedHandover toAlreadyDone(Handover handover) {
-        return new ChangedHandover(handover.summary(SUPERVISOR), ALREADY_DONE);
+        return new ChangedHandover(handover.summary(Member.SUPERVISOR), ALREADY_DONE);
     }
 
     // 승인 서비스에서 같은 건의 상태 변경과 함께 호출한다.
     public void review(Member owner, String id, String status) {
         handoverRepository.lockHandover(Sessions.parseId(id));
         Handover handover = findOwned(id, owner);
-        if (handover.status.equals(DRAFTING) && status.equals(PENDING)) {
-            if (handover.materialStatus.equals(PROCESSING)) throw new BusinessException(MATERIAL_PROCESSING);
+        if (handover.status.equals(Handover.DRAFTING) && status.equals(Handover.APPROVAL_PENDING)) {
+            if (handover.materialStatus.equals(Handover.MATERIAL_PROCESSING)) {
+                throw new BusinessException(MATERIAL_PROCESSING);
+            }
             handover.status = status;
-            if (!handover.direct()) {
+            if (!handover.isDirect()) {
                 notifyCase(handover, "approval_request", UUID.randomUUID().toString());
             }
-        } else if (handover.status.equals(PENDING) && status.equals(DRAFTING)) {
+        } else if (handover.status.equals(Handover.APPROVAL_PENDING) && status.equals(Handover.DRAFTING)) {
             handover.status = status;
-        } else if (handover.status.equals(PENDING) && status.equals(APPROVED)) {
+        } else if (handover.status.equals(Handover.APPROVAL_PENDING) && status.equals(Handover.APPROVED)) {
             auditService.record(owner, owner.company.id(), "approved", id, "handover", id);
-            if (handover.direct()) {
+            if (handover.isDirect()) {
                 auditService.record(owner, owner.company.id(), "self_approved", id, "handover", id);
             }
             handover.status = status;
             handover.approved = sessions.now();
             // 평가 전용 건은 계속 쓰므로 종료일과 삭제 예고가 없다 (handovers_evaluation_no_close)
-            if (!handover.evaluation()) {
+            if (!handover.isEvaluation()) {
                 handover.due = handover.approved.plusMonths(CLOSE_AFTER_APPROVAL_MONTHS);
                 schedule(handover);
             }
@@ -340,7 +332,7 @@ public class HandoverService implements CaseAccess {
     // 알림 표에 본문 칸이 없어 메일 문구는 알림 종류로 정한다.
     public void notifyCase(String company, String id, String kind, String event) {
         Handover handover = handoverRepository.find(id);
-        if (handover == null || !handover.active(sessions.now()) || !handover.company.id().equals(company)) {
+        if (handover == null || !handover.isActive(sessions.now()) || !handover.company.id().equals(company)) {
             throw new BusinessException(NOT_FOUND);
         }
         notifyCase(handover, kind, event);
@@ -349,16 +341,16 @@ public class HandoverService implements CaseAccess {
     private void notifyCase(Handover handover, String kind, String event) {
         String role =
                 switch (kind) {
-                    case "approval_request", "inquiry", "package_failed" -> SUPERVISOR;
+                    case "approval_request", "inquiry", "package_failed" -> Member.SUPERVISOR;
                     case "rejection" -> handover.snapshot().writer().role();
-                    case "published", "package_ready", "knowledge_updated" -> SUCCESSOR;
+                    case "published", "package_ready", "knowledge_updated" -> HandoverAccess.SUCCESSOR;
                     default -> throw new BusinessException(VALIDATION_FAILED);
                 };
-        if (role.equals(SUCCESSOR) && handover.approved == null) {
+        if (role.equals(HandoverAccess.SUCCESSOR) && handover.approved == null) {
             throw new BusinessException(NOT_APPROVED);
         }
         for (HandoverAccess access : handover.current()) {
-            if (access.role.equals(role) && !access.member.ended()) {
+            if (access.role.equals(role) && !access.member.isEnded()) {
                 notificationService.enqueue(
                         handover.company.id(),
                         handover.id() + "/" + event,
@@ -377,7 +369,9 @@ public class HandoverService implements CaseAccess {
         notificationService.cancel(handover.id(), true);
         Member owner = handover.owner();
         for (HandoverAccess access : handover.current()) {
-            if (access.member.equals(owner) || access.role.equals(SUCCESSOR)) remind(handover, access.member);
+            if (access.member.equals(owner) || access.role.equals(HandoverAccess.SUCCESSOR)) {
+                remind(handover, access.member);
+            }
         }
     }
 
@@ -401,7 +395,7 @@ public class HandoverService implements CaseAccess {
     public void delete(String token, String id, UUID key) {
         lockForChange(token, id);
         Member m = sessions.current(token);
-        if (m.ended()) throw new BusinessException(FORBIDDEN);
+        if (m.isEnded()) throw new BusinessException(FORBIDDEN);
         if (auditService.wasDeleted(m, id, key)) return;
         Handover h = findOwned(id, m);
         if (h.approved != null) throw new BusinessException(ALREADY_APPROVED);
@@ -442,7 +436,7 @@ public class HandoverService implements CaseAccess {
     public boolean closeDue(long id) {
         handoverRepository.lockHandover(id);
         Handover h = handoverRepository.findById(id).orElse(null);
-        if (h == null || h.closed() || h.due == null || h.due.isAfter(sessions.now())) return false;
+        if (h == null || h.isClosed() || h.due == null || h.due.isAfter(sessions.now())) return false;
         String reason = h.declared == null ? CloseJobRepository.DEADLINE : CloseJobRepository.DECLARED;
         close(h, null, reason, null);
         return true;

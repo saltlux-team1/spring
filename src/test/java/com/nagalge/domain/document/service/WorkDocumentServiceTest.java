@@ -74,8 +74,8 @@ class WorkDocumentServiceTest {
         when(sessions.now()).thenReturn(NOW);
         when(handoverRepository.find(HANDOVER_ID)).thenReturn(handover);
         when(handover.id()).thenReturn(HANDOVER_ID);
-        when(handover.active(NOW)).thenReturn(true);
-        when(handover.direct()).thenReturn(false);
+        when(handover.isActive(NOW)).thenReturn(true);
+        when(handover.isDirect()).thenReturn(false);
         handover.status = "drafting";               // public 필드라 직접 넣음
 
         when(workDocumentQueryRepository.findQuestions(anyLong())).thenReturn(List.of());
@@ -106,7 +106,7 @@ class WorkDocumentServiceTest {
     @DisplayName("404: 종료된 건")
     void closed() {
         role("predecessor");
-        when(handover.active(NOW)).thenReturn(false);
+        when(handover.isActive(NOW)).thenReturn(false);
         assertError(NOT_FOUND);
     }
 
@@ -128,7 +128,7 @@ class WorkDocumentServiceTest {
     @DisplayName("404: 직접 작성 전환 뒤 A")
     void predecessorAfterDirect() {
         role("predecessor");
-        when(handover.direct()).thenReturn(true);
+        when(handover.isDirect()).thenReturn(true);
         assertError(NOT_FOUND);
     }
 
@@ -160,7 +160,7 @@ class WorkDocumentServiceTest {
     @DisplayName("200: 전환 뒤 C는 작성자")
     void supervisorAfterDirect() {
         role("supervisor");
-        when(handover.direct()).thenReturn(true);
+        when(handover.isDirect()).thenReturn(true);
         assertThat(workDocumentService.get(TOKEN, HANDOVER_ID)).isNotNull();
     }
 
@@ -287,7 +287,7 @@ class WorkDocumentServiceTest {
     void updatePredecessorAfterDirect() {
         savedItem("월말 정산", "material");
         role("predecessor");
-        when(handover.direct()).thenReturn(true);
+        when(handover.isDirect()).thenReturn(true);
         assertUpdateError(NOT_FOUND);
     }
 
@@ -421,7 +421,7 @@ class WorkDocumentServiceTest {
     void updateSupervisorAfterDirect() {
         savedItem("", null);
         role("supervisor");
-        when(handover.direct()).thenReturn(true);
+        when(handover.isDirect()).thenReturn(true);
 
         Item result = workDocumentService.update(TOKEN, HANDOVER_ID, ITEM_ID, new UpdateItem("모름", 4)).workItem();
 

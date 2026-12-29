@@ -18,6 +18,7 @@ import com.nagalge.domain.document.repository.WorkDocumentQueryRepository.Questi
 import com.nagalge.domain.document.repository.WorkItemRepository;
 import com.nagalge.domain.document.repository.WorkItemRepository.SourceRow;
 import com.nagalge.domain.handover.entity.Handover;
+import com.nagalge.domain.handover.entity.HandoverAccess;
 import com.nagalge.domain.handover.repository.HandoverRepository;
 import com.nagalge.domain.knowledge.repository.WorkEditGraphJobRepository;
 import com.nagalge.global.exception.BusinessException;
@@ -46,11 +47,8 @@ import static java.util.stream.Collectors.toMap;
 @RequiredArgsConstructor
 public class WorkDocumentService {
 
-    private static final String SUPERVISOR = "supervisor";
-    private static final Set<String> WRITER_ROLES = Set.of("predecessor", "active_predecessor");
-    private static final String DRAFTING = "drafting";
-    private static final String PENDING = "approval_pending";
-    private static final String APPROVED = "approved";
+    private static final Set<String> WRITER_ROLES =
+            Set.of(HandoverAccess.PREDECESSOR, HandoverAccess.ACTIVE_PREDECESSOR);
     private static final String REJECTED = "rejected";
     private static final ZoneOffset KST = ZoneOffset.ofHours(9);
 
@@ -76,7 +74,7 @@ public class WorkDocumentService {
 
         return new WorkDocument(
                 findDraftStatus(id),
-                PENDING.equals(handover.status),
+                Handover.APPROVAL_PENDING.equals(handover.status),
                 countEmptyRequired(questions, itemByQuestion),
                 findLastRejection(id),
                 findSections(id, questions, itemByQuestion));
@@ -117,10 +115,10 @@ public class WorkDocumentService {
     private void checkViewable(Handover handover, Member member) {
         String role = findRole(handover, member);
 
-        if (APPROVED.equals(handover.status)) throw new BusinessException(DRAFT_VIEW_CLOSED);
+        if (Handover.APPROVED.equals(handover.status)) throw new BusinessException(DRAFT_VIEW_CLOSED);
 
         // 전환 전 C는 승인 요청 중일 때만 읽을 수 있다
-        boolean viewable = isWriter(handover, role) || PENDING.equals(handover.status);
+        boolean viewable = isWriter(handover, role) || Handover.APPROVAL_PENDING.equals(handover.status);
         if (!viewable) throw new BusinessException(FORBIDDEN);
     }
 
@@ -129,18 +127,18 @@ public class WorkDocumentService {
         String role = findRole(handover, member);
 
         if (!isWriter(handover, role)) throw new BusinessException(FORBIDDEN);
-        if (PENDING.equals(handover.status)) throw new BusinessException(APPROVAL_PENDING);
-        if (!DRAFTING.equals(handover.status)) throw new BusinessException(HANDOVER_NOT_DRAFTING);
+        if (Handover.APPROVAL_PENDING.equals(handover.status)) throw new BusinessException(APPROVAL_PENDING);
+        if (!Handover.DRAFTING.equals(handover.status)) throw new BusinessException(HANDOVER_NOT_DRAFTING);
     }
 
     // 작업본을 볼 수 있는 사람(작성자, C)의 역할. 없거나 종료된 건, B, 전환 뒤 A/A′는 404로 숨긴다
     private String findRole(Handover handover, Member member) {
-        if (handover == null || !handover.active(sessions.now())) throw new BusinessException(NOT_FOUND);
+        if (handover == null || !handover.isActive(sessions.now())) throw new BusinessException(NOT_FOUND);
 
         String role = handover.role(member);    // 다른 회사, 퇴사, 역할 없음이면 null
         if (role == null) throw new BusinessException(NOT_FOUND);
 
-        boolean visible = isWriter(handover, role) || SUPERVISOR.equals(role);
+        boolean visible = isWriter(handover, role) || Member.SUPERVISOR.equals(role);
         if (!visible) throw new BusinessException(NOT_FOUND);
 
         return role;
@@ -148,7 +146,7 @@ public class WorkDocumentService {
 
     // 직접 작성 전환 전에는 A/A′, 전환 뒤에는 C가 쓴다
     private static boolean isWriter(Handover handover, String role) {
-        return handover.direct() ? SUPERVISOR.equals(role) : WRITER_ROLES.contains(role);
+        return handover.isDirect() ? Member.SUPERVISOR.equals(role) : WRITER_ROLES.contains(role);
     }
 
     // ---- 보기 ----

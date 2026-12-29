@@ -29,7 +29,6 @@ public class GoldenSetService {
     // 골든셋 파일(400문항 JSON) 한도. 자료 올리기와 함께 쓰는 multipart 설정에는 파일별 한도가 없다
     static final long MAX_FILE_BYTES = 5 * 1024 * 1024;
 
-    private static final String SUPER_ADMIN = "super_admin";
 
     private final Sessions sessions;
     private final GoldenSetParser goldenSetParser;
@@ -53,7 +52,7 @@ public class GoldenSetService {
      * 정답 구간·기대 답·사실은 여기(관리 화면)와 평가 채점에서만 쓴다
      */
     public ListResponse list(String token, String purpose) {
-        sessions.current(token).require(SUPER_ADMIN);
+        sessions.current(token).checkRole(Member.SUPER_ADMIN);
         if (purpose != null && !GoldenSetParser.REQUIRED_COUNTS.containsKey(purpose)) {
             throw new BusinessException(VALIDATION_FAILED,
                     List.of(new FieldErrorDetail("purpose", "invalid_format")));
@@ -71,7 +70,7 @@ public class GoldenSetService {
     /** API-051 골든셋 올리기. 검증을 모두 통과해야 기존 세트를 통째로 바꾼다 */
     public UploadResponse upload(String token, UUID key, MultipartFile file) {
         Member member = sessions.current(token);
-        member.require(SUPER_ADMIN);
+        member.checkRole(Member.SUPER_ADMIN);
         byte[] content = readFile(file);
         // 같은 요청 키는 파일 내용이 같을 때만 첫 응답을 돌려준다 (DEC-API-06)
         Map<String, String> fingerprint = Map.of("fileSha256", sha256(content));
@@ -100,7 +99,7 @@ public class GoldenSetService {
 
     /** API-053 문항 고치기. 진행 중이거나 끝난 평가는 시작 때 복사한 내용을 쓰므로 다음 평가부터 적용된다 */
     public EditResponse update(String token, String questionId, JsonNode body) {
-        sessions.current(token).require(SUPER_ADMIN);
+        sessions.current(token).checkRole(Member.SUPER_ADMIN);
         long id = Sessions.parseId(questionId);
         Edit edit = goldenSetParser.parseEdit(body);
         // 행만 잠그면 전체 교체와 교착이 생기고, 같은 질문을 동시에 저장하는 것도 막지 못한다
@@ -129,7 +128,7 @@ public class GoldenSetService {
      * 평가 결과는 golden_question_id 만 비고, 고정해 둔 질문·사실·정답 구간과 판정은 남는다
      */
     public void delete(String token, String questionId) {
-        sessions.current(token).require(SUPER_ADMIN);
+        sessions.current(token).checkRole(Member.SUPER_ADMIN);
         goldenQuestionRepository.deleteQuestion(Sessions.parseId(questionId));
     }
 

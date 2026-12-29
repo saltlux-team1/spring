@@ -157,7 +157,7 @@ class CloseJobIntegrationTest {
             makeDue(id);
             assertTrue(worker.runNext());
             assertEquals("waiting/" + expected, job(id));
-            assertTrue(repository.find(id).closed());
+            assertTrue(repository.find(id).isClosed());
             assertEquals(2, count("invitations", id));
         }
         assertTrue(Files.exists(mine));
