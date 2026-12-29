@@ -1,4 +1,4 @@
-package com.nagalge.domain.material.service.storage;
+package com.nagalge.global.config;
 
 import org.springframework.boot.autoconfigure.condition.ConditionalOnProperty;
 import org.springframework.context.annotation.Bean;
@@ -7,7 +7,7 @@ import software.amazon.awssdk.services.s3.S3Client;
 
 import java.time.Duration;
 
-/** S3 연결. 키를 설정에 두지 않고 Fargate의 역할(IAM Role)과 AWS_REGION을 SDK가 찾아 쓴다 */
+/** 여러 기능이 함께 쓰는 S3 연결. 키를 설정에 두지 않고 Fargate의 역할(IAM Role)과 AWS_REGION을 SDK가 찾아 쓴다 */
 @Configuration
 @ConditionalOnProperty(name = "nagalge.storage.type", havingValue = "s3")
 public class S3Config {

@@ -1,5 +1,6 @@
 package com.nagalge.domain.material.service.storage;
 
+import com.nagalge.global.config.S3Config;
 import org.junit.jupiter.api.DisplayName;
 import org.junit.jupiter.api.Test;
 import org.springframework.boot.test.context.runner.ApplicationContextRunner;
