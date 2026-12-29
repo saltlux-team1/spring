@@ -1,20 +1,14 @@
 package com.nagalge.domain.account.controller;
 
 import com.nagalge.domain.account.dto.AccountDto.*;
-import com.nagalge.domain.account.entity.Member;
 import com.nagalge.domain.account.service.InvitationService;
+import com.nagalge.domain.account.service.LoginService;
 import com.nagalge.domain.account.service.Sessions;
 
 import io.swagger.v3.oas.annotations.*;
 import io.swagger.v3.oas.annotations.tags.Tag;
 
-import com.nagalge.global.exception.*;
 import jakarta.servlet.http.*;
-import org.springframework.security.authentication.*;
-import org.springframework.security.core.AuthenticationException;
-import org.springframework.security.core.context.SecurityContextHolder;
-import org.springframework.security.web.context.SecurityContextRepository;
-import org.springframework.core.env.Environment;
 import jakarta.validation.Valid;
 import jakarta.validation.constraints.*;
 
@@ -32,42 +26,12 @@ import java.util.*;
 public class AccountController {
     private final Sessions sessions;
     private final InvitationService invitationService;
+    private final LoginService loginService;
 
-    private final AuthenticationManager authenticationManager;
-    private final SecurityContextRepository securityContextRepository;
-    private final boolean dev;
-
-    public AccountController(
-            Sessions sessions,
-            InvitationService invitationService,
-            AuthenticationManager authenticationManager,
-            SecurityContextRepository securityContextRepository,
-            Environment environment) {
+    public AccountController(Sessions sessions, InvitationService invitationService, LoginService loginService) {
         this.sessions = sessions;
         this.invitationService = invitationService;
-        this.authenticationManager = authenticationManager;
-        this.securityContextRepository = securityContextRepository;
-        dev = environment.matchesProfiles("dev", "local");
-    }
-
-    // 비밀번호를 확인하고 새 세션을 만든다. 로그인과 초대 가입이 같이 쓴다
-    private ResponseEntity<Me> signIn(String email, String password, int status,
-            HttpServletRequest request, HttpServletResponse response) {
-        try {
-            var authentication = authenticationManager.authenticate(
-                    UsernamePasswordAuthenticationToken.unauthenticated(email, password));
-            Me me = invitationService.getMe(sessions.current(authentication.getName()));
-            var previous = request.getSession(false);
-            if (previous != null) previous.invalidate();
-            request.getSession().setMaxInactiveInterval(dev ? 86400 : 3600);
-            var context = SecurityContextHolder.createEmptyContext();
-            context.setAuthentication(authentication);
-            SecurityContextHolder.setContext(context);
-            securityContextRepository.saveContext(context, request, response);
-            return ResponseEntity.status(status).cacheControl(CacheControl.noStore()).body(me);
-        } catch (AuthenticationException ex) {
-            throw new BusinessException(ErrorCode.INVALID_CREDENTIALS);
-        }
+        this.loginService = loginService;
     }
 
     /** API-001 로그인 */
@@ -75,22 +39,16 @@ public class AccountController {
     @Operation(operationId = "login", summary = "로그인")
     public ResponseEntity<Me> login(@RequestBody @Valid Login body,
             HttpServletRequest request, HttpServletResponse response) {
-        return signIn(body.email(), body.password(), 200, request, response);
+        Me me = loginService.login(body.email(), body.password(), request, response);
+        return ResponseEntity.ok().cacheControl(CacheControl.noStore()).body(me);
     }
 
     /** API-061 로그아웃 */
     @PostMapping("/auth/logout")
     @Operation(operationId = "logout", summary = "현재 세션 종료")
-    public ResponseEntity<Void> logout(HttpServletRequest request) {
-        SecurityContextHolder.clearContext();
-        var session = request.getSession(false);
-        if (session != null) {
-            session.invalidate();
-            return ResponseEntity.noContent().build();
-        }
-        var expired = ResponseCookie.from("nagalge_session", "").secure(true).httpOnly(true)
-                .sameSite("Lax").path("/").maxAge(0).build();
-        return ResponseEntity.noContent().header(HttpHeaders.SET_COOKIE, expired.toString()).build();
+    public ResponseEntity<Void> logout(HttpServletRequest request, HttpServletResponse response) {
+        loginService.logout(request, response);
+        return ResponseEntity.noContent().build();
     }
 
     /** API-002 내 계정과 첫 화면 */
@@ -116,8 +74,8 @@ public class AccountController {
     public ResponseEntity<Me> signup(
             @PathVariable("token") String link, @RequestBody @Valid Signup body,
             HttpServletRequest request, HttpServletResponse response) {
-        Member member = invitationService.accept(link, body, null);
-        return signIn(member.email, body.password(), 201, request, response);
+        Me me = loginService.signup(link, body, request, response);
+        return ResponseEntity.status(201).cacheControl(CacheControl.noStore()).body(me);
     }
 
     /** API-005 회원이 초대 수락 */
