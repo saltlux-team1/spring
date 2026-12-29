@@ -1,6 +1,6 @@
 package com.nagalge.domain.material.service;
 
-import com.nagalge.domain.inquiry.dto.BetaAnswerDto.AiCall;
+import com.nagalge.domain.aicall.dto.AiCallDto.AiCall;
 import com.nagalge.domain.material.exception.MaterialProcessException;
 import org.springframework.beans.factory.annotation.Value;
 import org.springframework.boot.autoconfigure.condition.ConditionalOnProperty;
