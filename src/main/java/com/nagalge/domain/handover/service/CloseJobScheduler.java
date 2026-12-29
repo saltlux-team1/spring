@@ -16,7 +16,7 @@ import java.util.concurrent.atomic.AtomicBoolean;
 @RequiredArgsConstructor
 @ConditionalOnProperty(name = "nagalge.close.enabled", havingValue = "true", matchIfMissing = true)
 public class CloseJobScheduler {
-    private final CloseJobWorker worker;
+    private final CloseJobWorker closeJobWorker;
     private final ExecutorService executor =
             Executors.newSingleThreadExecutor(Thread.ofPlatform().name("case-close").factory());
     private final AtomicBoolean running = new AtomicBoolean();
@@ -27,7 +27,7 @@ public class CloseJobScheduler {
         if (!running.compareAndSet(false, true)) return;
         executor.execute(() -> {
             try {
-                while (!Thread.currentThread().isInterrupted() && worker.runNext()) {
+                while (!Thread.currentThread().isInterrupted() && closeJobWorker.runNext()) {
                     // 지울 건이 없을 때까지 이어서 처리한다
                 }
             } catch (RuntimeException e) {

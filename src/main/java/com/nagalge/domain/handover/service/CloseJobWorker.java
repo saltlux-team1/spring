@@ -20,9 +20,9 @@ public class CloseJobWorker {
     // LangSmith는 총 3회까지만 시도한다. 나머지 삭제는 끝날 때까지 다시 한다
     static final int MAX_TRACE_ATTEMPTS = 3;
 
-    private final CloseJobRepository jobs;
-    private final TraceDeletionClient traces;
-    private final CasePurge purge;
+    private final CloseJobRepository closeJobRepository;
+    private final TraceDeletionClient traceDeletionClient;
+    private final CasePurge casePurge;
 
     // LangSmith 응답 제한(60초)보다 길어야 한다
     @Value("${nagalge.close.lease:5m}")
@@ -30,7 +30,7 @@ public class CloseJobWorker {
 
     // 건 하나를 지운다. 지울 건이 없으면 false
     public boolean runNext() {
-        var job = jobs.claimNext(lease);
+        var job = closeJobRepository.claimNext(lease);
         job.ifPresent(this::run);
         return job.isPresent();
     }
@@ -38,11 +38,11 @@ public class CloseJobWorker {
     private void run(CloseJob job) {
         try {
             if (!job.tracesHandled() && !deleteTraces(job)) return;
-            purge.purge(Long.toString(job.companyId()), Long.toString(job.handoverId()), job.closeReason());
+            casePurge.purge(Long.toString(job.companyId()), Long.toString(job.handoverId()), job.closeReason());
             log.info("종료한 건을 지웠어요: companyId={}, handoverId={}", job.companyId(), job.handoverId());
         } catch (RuntimeException e) {
             // 오류 문구에 자료 내용이 섞일 수 있어 종류만 남긴다
-            retry(job, code(e), e.getClass().getName());
+            retry(job, toErrorCode(e), e.getClass().getName());
         }
     }
 
@@ -51,7 +51,7 @@ public class CloseJobWorker {
         String traceId = "close-" + job.id() + "-" + job.attempts();
         String result = "deleted";
         try {
-            int count = traces.delete(Long.toString(job.companyId()), Long.toString(job.handoverId()), traceId);
+            int count = traceDeletionClient.delete(Long.toString(job.companyId()), Long.toString(job.handoverId()), traceId);
             log.info("LangSmith 기록 삭제를 접수했어요: handoverId={}, count={}", job.handoverId(), count);
         } catch (TraceDeletionException e) {
             if (Thread.currentThread().isInterrupted() || e.retryable() && job.attempts() < MAX_TRACE_ATTEMPTS) {
@@ -63,7 +63,7 @@ public class CloseJobWorker {
                     job.companyId(), job.handoverId(), traceId, e.code());
             result = "failed";
         }
-        if (jobs.finishTraces(job, result, lease)) return true;
+        if (closeJobRepository.finishTraces(job, result, lease)) return true;
         log.info("다른 서버가 종료 작업을 이어받았어요: handoverId={}", job.handoverId());
         return false;
     }
@@ -72,26 +72,26 @@ public class CloseJobWorker {
         // 서버를 끄는 중이면 작업을 돌려놓는다. 중단 표시가 있으면 DB에 연결하지 못해 잠깐 지운다
         if (Thread.interrupted()) {
             try {
-                jobs.release(job);
+                closeJobRepository.release(job);
             } finally {
                 Thread.currentThread().interrupt();
             }
             return;
         }
-        Duration delay = delay(job.attempts());
+        Duration delay = toRetryDelay(job.attempts());
         log.warn("종료한 건을 지우지 못해 다시 시도할게요: companyId={}, handoverId={}, code={}, {}번째 시도, {} 뒤, {}",
                 job.companyId(), job.handoverId(), code, job.attempts(), delay, detail);
-        jobs.retryLater(job, delay, code);
+        closeJobRepository.retryLater(job, delay, code);
     }
 
     // 30초, 2분, 그다음부터 10분
-    static Duration delay(int attempts) {
+    static Duration toRetryDelay(int attempts) {
         return attempts <= 1 ? Duration.ofSeconds(30) : attempts == 2 ? Duration.ofMinutes(2) : Duration.ofMinutes(10);
     }
 
-    private static String code(Throwable e) {
-        for (Throwable t = e; t != null; t = t.getCause())
-            if (t instanceof Neo4jException) return "GRAPH_STORE_UNAVAILABLE";
+    private static String toErrorCode(Throwable e) {
+        for (Throwable cause = e; cause != null; cause = cause.getCause())
+            if (cause instanceof Neo4jException) return "GRAPH_STORE_UNAVAILABLE";
         return "STORAGE_UNAVAILABLE";
     }
 }
