@@ -1,4 +1,4 @@
-package com.nagalge.domain.material.service;
+package com.nagalge.domain.material.service.storage;
 
 import org.springframework.beans.factory.annotation.Value;
 import org.springframework.stereotype.Component;
@@ -8,15 +8,16 @@ import java.io.*;
 import java.nio.file.*;
 import java.util.UUID;
 
+/** 자료 원본을 서버의 폴더에 두고, 읽고, 지운다 */
 @Component
-public class LocalMaterialStorage implements MaterialStorage {
+public class MaterialStorage {
     private final Path root;
 
-    public LocalMaterialStorage(@Value("${nagalge.storage.dir}") String dir) {
+    public MaterialStorage(@Value("${nagalge.storage.dir}") String dir) {
         this.root = Path.of(dir).toAbsolutePath().normalize();
     }
 
-    @Override
+    // 저장한 위치(storage_path)를 돌려준다
     public String save(String companyId, String handoverId, InputStream content) {
         String path = companyId + "/" + handoverId + "/" + UUID.randomUUID();
         Path target = resolve(path);
@@ -40,18 +41,17 @@ public class LocalMaterialStorage implements MaterialStorage {
         return path;
     }
 
-    @Override
+    // 원본을 읽을 수 있는 파일 위치
     public Path file(String path) {
         return resolve(path);
     }
 
-    @Override
     public void delete(String path) {
         // 남은 파일은 건을 닫을 때 폴더째 지운다
         remove(path);
     }
 
-    @Override
+    // 지우고, 파일이 정말 없는지 돌려준다
     public boolean remove(String path) {
         Path target = resolve(path);
         try {
@@ -62,7 +62,6 @@ public class LocalMaterialStorage implements MaterialStorage {
         return Files.notExists(target);
     }
 
-    @Override
     public void deleteCase(String companyId, String handoverId) {
         try {
             FileSystemUtils.deleteRecursively(resolve(companyId + "/" + handoverId));
@@ -72,8 +71,9 @@ public class LocalMaterialStorage implements MaterialStorage {
     }
 
     private Path resolve(String path) {
-        Path p = root.resolve(path).normalize();
-        if (!p.startsWith(root)) throw new IllegalArgumentException("storage path");
-        return p;
+        Path target = root.resolve(path).normalize();
+        if (!target.startsWith(root)) throw new IllegalArgumentException("storage path");
+
+        return target;
     }
 }
