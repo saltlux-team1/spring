@@ -5,6 +5,7 @@ import org.springframework.jdbc.core.simple.JdbcClient;
 import org.springframework.stereotype.Repository;
 
 import java.time.LocalDate;
+import java.time.OffsetDateTime;
 import java.util.List;
 
 /** 최신본 확정 목록 (TBL-012 latest_items, TBL-013 latest_candidates) */
@@ -32,6 +33,19 @@ public class LatestItemRepository {
             boolean confirmed       // 사람이 확정한 값
     ) {}
 
+    // 화면에 보여 줄 후보와 출처. 원문 내용은 읽지 않는다
+    public record CandidateDetail(
+            long id,
+            long itemId,
+            String value,
+            LocalDate decidedOn,        // 날짜를 확인할 수 없으면 null
+            String fileName,
+            String location,
+            OffsetDateTime fileDatedAt, // 파일 날짜를 모르면 null
+            boolean proposed,
+            boolean confirmed
+    ) {}
+
     public List<LatestItem> findItems(long companyId, long handoverId) {
         return jdbcClient.sql("""
                         select id, label, subject, status from latest_items
@@ -53,6 +67,24 @@ public class LatestItemRepository {
                         """)
                 .param("itemId", itemId)
                 .query(Candidate.class)
+                .list();
+    }
+
+    // 건의 후보를 한 번에 읽는다. 항목마다 따로 읽으면 항목 수만큼 조회가 늘어난다
+    public List<CandidateDetail> findCandidateDetails(long companyId, long handoverId) {
+        return jdbcClient.sql("""
+                        select c.id, c.latest_item_id as item_id, c.value_text as value, c.decided_on,
+                               m.file_name, k.location, m.file_dated_at,
+                               c.is_proposed as proposed, c.is_confirmed as confirmed
+                        from latest_candidates c
+                        join chunks k on k.handover_id = c.handover_id and k.id = c.chunk_id
+                        join handover_materials m on m.handover_id = k.handover_id and m.id = k.material_id
+                        where c.company_id = :companyId and c.handover_id = :handoverId
+                        order by c.id
+                        """)
+                .param("companyId", companyId)
+                .param("handoverId", handoverId)
+                .query(CandidateDetail.class)
                 .list();
     }
 
