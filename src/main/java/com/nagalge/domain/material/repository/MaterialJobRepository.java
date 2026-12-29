@@ -196,8 +196,9 @@ public class MaterialJobRepository {
     // 실패한 파일을 다른 파일로 바꿨으면 그 실패는 세지 않는다.
     // 그래프 작업은 회차를 가리지 않는다. 삭제한 자료가 그래프에 남았는데 완료로 바뀌면 안 된다.
     // 끝내 실패한 정리가 있으면 마무리 작업은 계속 기다리므로 실패를 먼저 확인한다. 이미 복구된 실패는 세지 않는다.
-    public void settle(long companyId, long handoverId) {
-        jdbcClient.sql("""
+    // 이번에 처리 완료로 바뀌었으면 true
+    public boolean settle(long companyId, long handoverId) {
+        return jdbcClient.sql("""
                         update handovers h
                         set material_status = case
                             when exists (
@@ -225,9 +226,12 @@ public class MaterialJobRepository {
                               select 1 from jobs j where j.handover_id = h.id and j.kind = 'material_process'
                                 and j.finished_at is null
                           )
+                        returning h.material_status = 'completed'
                         """)
                 .param("companyId", companyId)
                 .param("handoverId", handoverId)
-                .update();
+                .query(Boolean.class)
+                .optional()
+                .orElse(false);
     }
 }
