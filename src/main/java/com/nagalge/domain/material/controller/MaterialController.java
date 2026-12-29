@@ -20,6 +20,7 @@ import java.util.List;
 import java.util.UUID;
 import java.util.regex.Pattern;
 
+/** 자료 (API-020, 021, 024, 025) */
 @RequiredArgsConstructor
 @RestController
 @RequestMapping("/api/v1/handovers/{handoverId}")
@@ -31,14 +32,14 @@ public class MaterialController {
 
     private final MaterialService materialService;
 
-    // API-020 자료와 처리 상태 보기
+    /** API-020 자료와 처리 상태 보기 */
     @GetMapping("/materials")
     @Operation(operationId = "listMaterials", summary = "자료와 처리 상태 보기")
     public MaterialDto.MaterialList list(@AuthenticationPrincipal String token, @PathVariable String handoverId) {
         return materialService.list(token, handoverId);
     }
 
-    // API-021 자료 올리기
+    /** API-021 자료 올리기 */
     @PostMapping(path = "/materials", consumes = MediaType.MULTIPART_FORM_DATA_VALUE)
     @Operation(operationId = "uploadMaterials", summary = "자료 올리기")
     public MaterialDto.UploadResponse upload(
@@ -51,7 +52,7 @@ public class MaterialController {
         return materialService.upload(token, handoverId, parseKey(key), files, replacesMaterialId);
     }
 
-    // API-024 수집 끝내기
+    /** API-024 수집 끝내기 */
     @PostMapping("/collection/finish")
     @ResponseStatus(HttpStatus.ACCEPTED)
     @Operation(operationId = "finishCollection", summary = "수집 끝내기")
@@ -63,7 +64,7 @@ public class MaterialController {
         return materialService.finishCollection(token, handoverId, parseKey(key));
     }
 
-    // API-025 실패 파일 다시 처리
+    /** API-025 실패 파일 다시 처리 */
     @PostMapping("/materials/{materialId}/retry")
     @ResponseStatus(HttpStatus.ACCEPTED)
     @Operation(operationId = "retryMaterial", summary = "실패 파일 다시 처리")
@@ -80,7 +81,8 @@ public class MaterialController {
         String value = key.strip();
         if (!UUID_FORMAT.matcher(value).matches()) {
             String reason = value.isEmpty() ? "required" : "invalid_format";
-            throw new BusinessException(ErrorCode.VALIDATION_FAILED, List.of(new FieldErrorDetail(IDEMPOTENCY_KEY, reason)));
+            throw new BusinessException(
+                    ErrorCode.VALIDATION_FAILED, List.of(new FieldErrorDetail(IDEMPOTENCY_KEY, reason)));
         }
         return UUID.fromString(value);
     }
