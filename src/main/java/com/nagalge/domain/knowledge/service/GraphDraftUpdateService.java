@@ -10,7 +10,7 @@ import com.nagalge.domain.knowledge.dto.GraphExtractionRequest.Scope;
 import com.nagalge.domain.knowledge.service.GraphPersistenceService.Source;
 import lombok.RequiredArgsConstructor;
 import org.neo4j.driver.Driver;
-import org.neo4j.driver.TransactionContext;
+import org.neo4j.driver.SimpleQueryRunner;
 import org.neo4j.driver.Value;
 import org.springframework.stereotype.Service;
 
@@ -22,19 +22,28 @@ public class GraphDraftUpdateService {
     private final Driver driver;
 
     public ApplyResult confirmLatest(Scope scope, LatestConfirmation confirmation) {
-        var links = confirmation.candidateFactIds().stream().map(factId -> new FactLink(
-                factId, factId.equals(confirmation.selectedFactId()) ? Role.LATEST : Role.PREVIOUS
-        )).toList();
-        return apply(scope, Kind.LATEST_CONFIRMATION, confirmation.latestItemId(), confirmation.savedVersion(),
-                null, null, null, links);
+        return apply(scope, toLatestUpdate(confirmation));
+    }
+
+    /** JOB-05에서 회차의 최신본을 한 번에 반영한다. 더 최신 버전이 있으면 회차 전체를 취소한다. */
+    public boolean confirmLatestRound(Scope scope, List<LatestConfirmation> confirmations) {
+        if (confirmations.isEmpty()) return true;
+
+        try (var session = driver.session(); var transaction = session.beginTransaction()) {
+            for (LatestConfirmation confirmation : confirmations) {
+                if (apply(transaction, scope, toLatestUpdate(confirmation)) == ApplyResult.STALE) return false;
+            }
+            transaction.commit();
+            return true;
+        }
     }
 
     public ApplyResult applyWorkEdit(Scope scope, WorkEdit edit) {
         String value = edit.value().isBlank() ? "" : edit.value();
         List<FactLink> links = value.isEmpty() || edit.materialFactId() == null
                 ? List.of() : List.of(new FactLink(edit.materialFactId(), Role.COMPARISON));
-        return apply(scope, Kind.WORK_EDIT, edit.questionId(), edit.savedVersion(),
-                edit.workItemId(), edit.authorId(), value, links);
+        return apply(scope, new DraftUpdate(Kind.WORK_EDIT, edit.questionId(), edit.savedVersion(),
+                edit.workItemId(), edit.authorId(), value, links));
     }
 
     public Optional<LatestSelection> findLatest(Scope scope, String latestItemId) {
@@ -55,56 +64,57 @@ public class GraphDraftUpdateService {
                                 .filter(material -> !material.value().equals(change.value())).findFirst()));
     }
 
-    private ApplyResult apply(
-            Scope scope,
-            Kind kind,
-            String targetId,
-            long savedVersion,
-            String workItemId,
-            String authorId,
-            String value,
-            List<FactLink> links
-    ) {
-        if (savedVersion < 0) {
-            throw new IllegalArgumentException("savedVersion must be nonnegative");
-        }
-        var parameters = parameters(scope, kind, targetId);
-        parameters.put("savedVersion", savedVersion);
-        parameters.put("workItemId", workItemId);
-        parameters.put("authorId", authorId);
-        parameters.put("value", value);
-        parameters.put("links", links.stream()
-                .map(link -> Map.of("factId", link.factId(), "role", link.role().name())).toList());
+    private static DraftUpdate toLatestUpdate(LatestConfirmation confirmation) {
+        var links = confirmation.candidateFactIds().stream().map(factId -> new FactLink(
+                factId, factId.equals(confirmation.selectedFactId()) ? Role.LATEST : Role.PREVIOUS
+        )).toList();
+        return new DraftUpdate(Kind.LATEST_CONFIRMATION, confirmation.latestItemId(), confirmation.savedVersion(),
+                null, null, null, links);
+    }
 
+    private ApplyResult apply(Scope scope, DraftUpdate update) {
         try (var session = driver.session()) {
-            return session.executeWrite(transaction -> {
-                // 동시 실행과 늦게 도착한 작업도 같은 대상을 잠근 뒤 저장 버전을 비교한다.
-                long current = transaction.run("""
-                        MERGE (change:DraftGraphUpdate {
-                            companyId: $companyId, handoverId: $handoverId, kind: $kind, targetId: $targetId
-                        })
-                        SET change.writeVersion = coalesce(change.writeVersion, 0) + 1
-                        RETURN coalesce(change.savedVersion, -1) AS savedVersion
-                        """, parameters).single().get("savedVersion").asLong();
-                if (current > savedVersion) {
-                    return ApplyResult.STALE;
-                }
-                if (current == savedVersion) {
-                    return ApplyResult.ALREADY_APPLIED;
-                }
-
-                if (!links.isEmpty()) {
-                    validateDraftEvidence(transaction, parameters, kind, targetId, links.size());
-                }
-
-                replaceDraftEvidence(transaction, parameters, links.size());
-                return ApplyResult.APPLIED;
-            });
+            return session.executeWrite(transaction -> apply(transaction, scope, update));
         }
     }
 
+    private static ApplyResult apply(SimpleQueryRunner transaction, Scope scope, DraftUpdate update) {
+        long savedVersion = update.savedVersion();
+        if (savedVersion < 0) throw new IllegalArgumentException("savedVersion must be nonnegative");
+
+        var parameters = writeParameters(scope, update);
+        // 동시 실행과 늦게 도착한 작업도 같은 대상을 잠근 뒤 저장 버전을 비교한다.
+        long current = transaction.run("""
+                MERGE (change:DraftGraphUpdate {
+                    companyId: $companyId, handoverId: $handoverId, kind: $kind, targetId: $targetId
+                })
+                SET change.writeVersion = coalesce(change.writeVersion, 0) + 1
+                RETURN coalesce(change.savedVersion, -1) AS savedVersion
+                """, parameters).single().get("savedVersion").asLong();
+        if (current > savedVersion) return ApplyResult.STALE;
+        if (current == savedVersion) return ApplyResult.ALREADY_APPLIED;
+
+        int expectedCount = update.links().size();
+        if (expectedCount > 0) {
+            validateDraftEvidence(transaction, parameters, update.kind(), update.targetId(), expectedCount);
+        }
+        replaceDraftEvidence(transaction, parameters, expectedCount);
+        return ApplyResult.APPLIED;
+    }
+
+    private static Map<String, Object> writeParameters(Scope scope, DraftUpdate update) {
+        var parameters = parameters(scope, update.kind(), update.targetId());
+        parameters.put("savedVersion", update.savedVersion());
+        parameters.put("workItemId", update.workItemId());
+        parameters.put("authorId", update.authorId());
+        parameters.put("value", update.value());
+        parameters.put("links", update.links().stream()
+                .map(link -> Map.of("factId", link.factId(), "role", link.role().name())).toList());
+        return parameters;
+    }
+
     private static void validateDraftEvidence(
-            TransactionContext transaction,
+            SimpleQueryRunner transaction,
             Map<String, Object> parameters,
             Kind kind,
             String targetId,
@@ -128,7 +138,7 @@ public class GraphDraftUpdateService {
     }
 
     private static void replaceDraftEvidence(
-            TransactionContext transaction,
+            SimpleQueryRunner transaction,
             Map<String, Object> parameters,
             int expectedCount
     ) {
@@ -250,6 +260,16 @@ public class GraphDraftUpdateService {
     private enum Role { LATEST, PREVIOUS, COMPARISON }
 
     private record FactLink(String factId, Role role) { }
+
+    private record DraftUpdate(
+            Kind kind,
+            String targetId,
+            long savedVersion,
+            String workItemId,   // 최신본 확정에는 작업본과 작성자가 없다
+            String authorId,
+            String value,        // 최신본 확정에는 자료의 값을 사용한다
+            List<FactLink> links
+    ) { }
 
     private record ReferencedFact(Role role, MaterialValue material) { }
 
