@@ -183,6 +183,7 @@ class MaterialIntegrationTest {
 
 
     @Test
+    @DisplayName("API-021: 파일마다 결과를 주고, 같은 키는 첫 결과를 돌려주며, 작성자만 올릴 수 있다")
     void uploadAndPermissions() throws Exception {
         UUID key = UUID.randomUUID();
         var first = upload(writer, key, file("보고서.pdf", "a"), file(".env", "x"), file("run.exe", "b"),
@@ -224,6 +225,7 @@ class MaterialIntegrationTest {
     }
 
     @Test
+    @DisplayName("API-021: 실패한 자료만 새 파일 하나로 바꿀 수 있다")
     void replaceFailedMaterial() throws Exception {
         String material = field(upload(writer, UUID.randomUUID(), file("a.docx", "hello")), "/results/0/materialId");
         var replace = multipart(path + "/materials").file(file("a2.docx", "fixed")).part(replaces(material));
@@ -253,6 +255,7 @@ class MaterialIntegrationTest {
     }
 
     @Test
+    @DisplayName("API-021: 남은 용량을 넘는 파일과 빈 파일만 거절한다")
     void rejectsOnlyFilesThatDoNotFit() throws Exception {
         // 남은 용량이 10바이트면 들어가는 파일은 받고 넘치는 파일과 빈 파일만 거절한다
         jdbc.update("update handovers set material_total_bytes = 1073741814 where id = ?", Long.valueOf(id));
@@ -269,6 +272,7 @@ class MaterialIntegrationTest {
     }
 
     @Test
+    @DisplayName("API-021: 1GB를 넘는 파일이 있어도 나머지 파일은 받는다")
     void multipartLimitsLetServiceRejectOnlyTheOversizedFile() throws Exception {
         long caseLimit = 1_073_741_824L;
         assertEquals(-1, multipartConfig.getMaxFileSize());
@@ -292,6 +296,7 @@ class MaterialIntegrationTest {
 
     // MockMvc는 Tomcat을 거치지 않으므로 Tomcat 제한(server.tomcat)은 실제 HTTP로 본다
     @Test
+    @DisplayName("API-021: 파일 1,100개와 긴 한글 이름도 받는다")
     void acceptsManyFilesAndLongKoreanName() throws Exception {
         String longName = "가".repeat(250) + ".pdf";
         var form = new StringBuilder();
@@ -315,6 +320,7 @@ class MaterialIntegrationTest {
     }
 
     @Test
+    @DisplayName("409: 승인 요청 중이거나 승인된 건에는 올릴 수 없다")
     void onlyDraftingAcceptsFiles() throws Exception {
         cases.review(owner, id, "approval_pending");
         upload(writer, UUID.randomUUID(), file("a.pdf", "a"))
@@ -325,6 +331,7 @@ class MaterialIntegrationTest {
     }
 
     @Test
+    @DisplayName("401: 로그인하지 않으면 올릴 수 없다")
     void requiresLogin() throws Exception {
         mvc.perform(multipart(path + "/materials").file(file("a.pdf", "a"))
                         .header("Idempotency-Key", UUID.randomUUID()))
@@ -332,6 +339,7 @@ class MaterialIntegrationTest {
     }
 
     @Test
+    @DisplayName("422: 잘못된 입력은 필드와 사유를 알려 준다")
     void invalidInputTellsFieldAndReason() throws Exception {
         invalid(mvc.perform(multipart(path + "/materials").file(file("a.pdf", "a")).cookie(writer)),
                 "Idempotency-Key", "required");
@@ -352,6 +360,7 @@ class MaterialIntegrationTest {
     }
 
     @Test
+    @DisplayName("422: 깨진 multipart 요청도 필드와 사유를 알려 준다")
     void malformedMultipartTellsFieldAndReason() throws Exception {
         var request = HttpRequest.newBuilder(URI.create("http://localhost:" + port + path + "/materials"))
                 .header("Content-Type", "multipart/form-data")
@@ -371,6 +380,7 @@ class MaterialIntegrationTest {
     }
 
     @Test
+    @DisplayName("API 문서에 replacesMaterialId가 본문 필드로 나온다")
     void docsShowReplacesMaterialIdInBody() throws Exception {
         String post = "$.paths['/api/v1/handovers/{handoverId}/materials'].post";
         String form = post + ".requestBody.content['multipart/form-data'].schema.properties";
@@ -383,6 +393,7 @@ class MaterialIntegrationTest {
     }
 
     @Test
+    @DisplayName("404: 없는 건, 다른 건, 다른 건의 자료는 숨긴다")
     void hidesWhatWriterCannotSee() throws Exception {
         for (String wrong : List.of("abc", "0", "99999999999999999999"))
             uploadTo(base + "/handovers/" + wrong, writer, UUID.randomUUID(), file("a.pdf", "a"))
@@ -401,6 +412,7 @@ class MaterialIntegrationTest {
     }
 
     @Test
+    @DisplayName("같은 키로 다시 보내도 지금 권한이 없으면 404를 준다")
     void replayChecksCurrentAccess() throws Exception {
         // 재직 중 전임자(A')는 직접 작성으로 바뀌면 건 권한만 끝나고 회사 계정은 남는다
         Case other = newCase("active_predecessor");
@@ -420,6 +432,7 @@ class MaterialIntegrationTest {
     }
 
     @Test
+    @DisplayName("API-024: 수집을 끝낸 뒤 올린 파일은 다음 회차에 처리한다")
     void finishCollectionKeepsLaterUploadsForTheNextRound() throws Exception {
         upload(writer, UUID.randomUUID(), file("first.pdf", "1"), file("second.pdf", "2"))
                 .andExpect(status().isOk());
@@ -465,6 +478,7 @@ class MaterialIntegrationTest {
     }
 
     @Test
+    @DisplayName("API-024: 수집 끝내기를 동시에 눌러도 회차는 하나만 만든다")
     void concurrentFinishRequestsCreateOneRound() throws Exception {
         upload(writer, UUID.randomUUID(), file("first.pdf", "1")).andExpect(status().isOk());
 
@@ -490,6 +504,7 @@ class MaterialIntegrationTest {
     }
 
     @Test
+    @DisplayName("API-024: 새 파일 없이 자료 삭제만 있어도 접수한다")
     void finishCollectionAcceptsADeletionOnlyRound() throws Exception {
         long caseId = Long.parseLong(id);
         long companyId = Long.parseLong(owner.company.id());
@@ -513,6 +528,7 @@ class MaterialIntegrationTest {
     }
 
     @Test
+    @DisplayName("그래프 작업은 파일 처리와 삭제 정리가 모두 성공해야 시작한다")
     void graphRebuildWaitsForBothFileProcessingAndDeletionCleanup() throws Exception {
         upload(writer, UUID.randomUUID(), file("new.pdf", "new")).andExpect(status().isOk());
         long caseId = Long.parseLong(id);
@@ -545,6 +561,7 @@ class MaterialIntegrationTest {
     }
 
     @Test
+    @DisplayName("API-024: 삭제 정리가 먼저 끝났어도 한 번은 접수한다")
     void finishCollectionAcceptsDeletionEvenAfterItsCleanupFinished() throws Exception {
         // 자료 삭제의 정리 작업은 바로 접수되므로 [수집 끝내기]를 누르기 전에 끝나 있을 수 있다
         long caseId = Long.parseLong(id);
@@ -570,6 +587,7 @@ class MaterialIntegrationTest {
     }
 
     @Test
+    @DisplayName("API-024: 로그인, 요청 헤더, 권한, 건 상태를 확인한다")
     void finishCollectionChecksHeaderAccessAndDraftingState() throws Exception {
         mvc.perform(post(path + "/collection/finish").header("Idempotency-Key", UUID.randomUUID()))
                 .andExpect(status().isUnauthorized()).andExpect(code("UNAUTHENTICATED"));
@@ -597,6 +615,7 @@ class MaterialIntegrationTest {
     }
 
     @Test
+    @DisplayName("직접 작성으로 바꿔도 회차는 남고, 이전 작성자는 다시 요청할 수 없다")
     void directWritingKeepsTheRoundAndPreventsReplayByTheFormerWriter() throws Exception {
         Case other = newCase("active_predecessor");
         uploadTo(other.path(), other.writer(), UUID.randomUUID(), file("first.pdf", "1")).andExpect(status().isOk());
@@ -614,6 +633,7 @@ class MaterialIntegrationTest {
     }
 
     @Test
+    @DisplayName("409: 승인 요청과 겹치면 직접 작성으로 바꿀 수 없다")
     void directWriteRechecksDraftingAfterConcurrentApprovalRequest() throws Exception {
         long caseId = Long.parseLong(id);
         var directReachedLock = new CountDownLatch(1);
@@ -650,6 +670,7 @@ class MaterialIntegrationTest {
     // ---- API-020 자료와 처리 상태 보기 ----
 
     @Test
+    @DisplayName("API-020: 파일 정보와 처리 상태만 보여 준다")
     void listShowsFileInfoAndStatusOnly() throws Exception {
         // 자료가 없어도 빈 목록을 준다
         materials(path, writer).andExpect(status().isOk()).andExpect(content().json("""
@@ -676,6 +697,7 @@ class MaterialIntegrationTest {
     }
 
     @Test
+    @DisplayName("API-020: 읽는 도중 파일이 올라와도 같은 시점의 값만 준다")
     void listUsesSameSnapshotWhenUploadCommits() throws Exception {
         long handoverId = Long.parseLong(id);
         jdbc.update("update handovers set material_status = 'completed' where id = ?", handoverId);
@@ -709,6 +731,7 @@ class MaterialIntegrationTest {
     }
 
     @Test
+    @DisplayName("API-020: 실패한 파일에만 실패 코드가 나온다")
     void listMarksOnlyFailedFile() throws Exception {
         material("a.pdf", "succeeded", null);
         material("b.pdf", "failed", "PARSE_FAILED");
@@ -723,6 +746,7 @@ class MaterialIntegrationTest {
     }
 
     @Test
+    @DisplayName("API-020: 직접 작성으로 바꾸기 전에도 C는 단계별 상태를 본다")
     void supervisorSeesEachStageBeforeDirectWrite() throws Exception {
         List<String> stages = List.of("pending", "extracting", "masking", "indexing", "graph_extracting", "succeeded");
         for (String stage : stages) material(stage + ".pdf", stage, null);
@@ -735,6 +759,7 @@ class MaterialIntegrationTest {
     }
 
     @Test
+    @DisplayName("API-020: 자기가 맡은 건의 자료만 볼 수 있다")
     void listFollowsAccess() throws Exception {
         material("a.pdf", "succeeded", null);
         mvc.perform(get(path + "/materials")).andExpect(status().isUnauthorized()).andExpect(code("UNAUTHENTICATED"));
@@ -774,6 +799,7 @@ class MaterialIntegrationTest {
     }
 
     @Test
+    @DisplayName("API-020: 작성자와 C는 건이 종료될 때까지 볼 수 있고, 후임자는 볼 수 없다")
     void listStaysReadableUntilCaseCloses() throws Exception {
         material("a.pdf", "succeeded", null);
         Cookie successor = signup(link("b" + suffix + "@example.org"));
