@@ -2,6 +2,7 @@ package com.nagalge.domain.document.service;
 
 import com.nagalge.domain.document.dto.DraftAiDto.DraftAnswer;
 import com.nagalge.domain.document.dto.DraftAiDto.WrittenDraft;
+import com.nagalge.domain.document.entity.WorkItem;
 import com.nagalge.domain.document.repository.DraftItemRepository;
 import com.nagalge.domain.document.repository.DraftJobRepository;
 import com.nagalge.domain.document.repository.DraftJobRepository.ClaimedDraftJob;
@@ -23,7 +24,6 @@ public class DraftResultService {
 
     private static final String RESULT_STALE = "DRAFT_RESULT_STALE";
     private static final String RESPONSE_INVALID = "IAPI_004_RESPONSE_INVALID";
-    private static final String MATERIAL = "material";
 
     private final DraftJobRepository draftJobRepository;
     private final DraftItemRepository draftItemRepository;
@@ -84,7 +84,7 @@ public class DraftResultService {
         // 글이 있으면 출처도 있어야 하고, 글이 없으면 출처도 없어야 한다
         if (sourceChunkIds == null || content.isEmpty() != sourceChunkIds.isEmpty()) throw invalidResponse();
 
-        String sourceType = content.isEmpty() ? null : MATERIAL;
+        String sourceType = content.isEmpty() ? null : WorkItem.MATERIAL;
         long itemId = draftItemRepository.createItem(
                 job.companyId(), job.handoverId(), questionId, content, sourceType);
 

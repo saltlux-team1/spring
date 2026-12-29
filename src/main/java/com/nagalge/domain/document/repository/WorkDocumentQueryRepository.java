@@ -7,8 +7,7 @@ import org.springframework.data.repository.Repository;
 import java.util.List;
 import java.util.Optional;
 
-
-// 다른 컨텍스트 테이블을 읽기만 하는 조회 모음 (저장 메서드 없음)
+/** 작업본을 보여 줄 때 다른 기능의 테이블(양식 문항, 작업)을 읽는다. 저장은 하지 않는다 */
 public interface WorkDocumentQueryRepository extends Repository<WorkItem, Long> {
 
     // 건 양식 문항 한 줄
@@ -33,7 +32,6 @@ public interface WorkDocumentQueryRepository extends Repository<WorkItem, Long> 
             where q.handover.id = :handoverId
             order by q.sectionOrder, q.questionOrder
             """)
-
     List<QuestionRow> findQuestions(Long handoverId);
 
     // 가장 최근 AI 초안 작업의 상태 (waiting, running, succeeded, failed). 없으면 빈 값
@@ -43,6 +41,5 @@ public interface WorkDocumentQueryRepository extends Repository<WorkItem, Long> 
             order by id desc
             limit 1
             """, nativeQuery = true)
-
     Optional<String> findLatestDraftStatus(long handoverId);
 }
