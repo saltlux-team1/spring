@@ -14,7 +14,7 @@ import java.util.HexFormat;
 import javax.crypto.Mac;
 import javax.crypto.spec.SecretKeySpec;
 
-// 초대 표에는 토큰 해시만 있으므로, 메일을 보낼 때 초대 번호와 보낸 시각으로 같은 토큰을 다시 만든다
+/** 초대 링크의 토큰을 만든다. 초대 표에는 해시만 있어, 메일을 보낼 때 초대 번호와 보낸 시각으로 같은 토큰을 다시 만든다 */
 @Component
 public class InviteTokens {
     private final byte[] secret;

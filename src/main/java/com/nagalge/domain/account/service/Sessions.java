@@ -17,9 +17,12 @@ import tools.jackson.core.type.TypeReference;
 import tools.jackson.databind.ObjectReader;
 import java.util.function.Supplier;
 
+/** 요청한 회원을 찾아 잠그고, 같은 요청 키로 다시 온 요청에는 저장한 응답을 돌려준다 */
 @Service
 @Transactional
 public class Sessions {
+    private static final int EXPIRE_INTERVAL_MILLIS = 60_000;
+
     private final AccountRepository accountRepository;
     private final RequestReplayRepository requestReplayRepository;
     private final ObjectMapper objectMapper;
@@ -59,7 +62,7 @@ public class Sessions {
                 .orElseThrow(() -> new BusinessException(UNAUTHENTICATED));
     }
 
-    @Scheduled(fixedDelay = 60000)
+    @Scheduled(fixedDelay = EXPIRE_INTERVAL_MILLIS)
     public void expire() {
         requestReplayRepository.deleteByExpiresAtLessThanEqual(now());
     }
