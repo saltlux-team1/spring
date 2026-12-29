@@ -35,6 +35,7 @@ public class MaterialProcessScheduler {
                     // 기다리는 자료가 없을 때까지 이어서 처리한다
                 }
                 originalCleaner.cleanLeft();
+                originalCleaner.cleanDeleted();
             } catch (RuntimeException e) {
                 log.error("자료 처리 작업을 가져오지 못했어요: {}", e.getClass().getName());
             } finally {

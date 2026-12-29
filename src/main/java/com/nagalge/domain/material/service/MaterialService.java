@@ -31,7 +31,7 @@ import java.time.OffsetDateTime;
 import java.time.ZoneOffset;
 import java.util.*;
 
-/** 자료 올리기, 목록, 수집 끝내기, 다시 처리 (API-020, 021, 024, 025) */
+/** 자료 올리기, 목록, 수집 끝내기, 다시 처리, 삭제 (API-020, 021, 023, 024, 025) */
 @Service
 @Transactional
 @RequiredArgsConstructor
@@ -63,6 +63,7 @@ public class MaterialService {
     private final HandoverMaterialRepository handoverMaterialRepository;
     private final MaterialJobRepository materialJobRepository;
     private final MaterialStorage materialStorage;
+    private final MaterialDeleteService materialDeleteService;
 
     // name: 쓸 수 없는 이름이면 null
     private record Upload(
@@ -120,6 +121,33 @@ public class MaterialService {
         );
     }
 
+    /** API-023 자료 삭제: 지금 쓰는 사람만, 작성 중이고 자료를 처리하고 있지 않을 때 지운다 */
+    public MaterialDto.DeleteResponse delete(String token, String handoverId, String materialId, UUID key) {
+        if (token == null) throw new BusinessException(UNAUTHENTICATED);
+        long id = Sessions.parseId(handoverId);
+        long targetId = Sessions.parseId(materialId);
+
+        // 건을 회원보다 먼저 잠근다
+        handoverRepository.lockHandover(id);
+        Member member = sessions.current(token);
+        Handover handover = findWritable(id, member);
+
+        return sessions.once(
+                member,
+                "material/" + handoverId + "/delete/" + materialId,     // 키는 경로마다 따로 센다
+                key,
+                null,
+                MaterialDto.DeleteResponse.class,
+                () -> {
+                    checkDrafting(handover);
+                    // 처리 중에 지우면 이미 접수한 회차가 끝나지 못한다
+                    if (handover.materialStatus.equals(PROCESSING)) throw new BusinessException(MATERIAL_PROCESSING);
+
+                    return materialDeleteService.delete(handover, member, targetId, key);
+                }
+        );
+    }
+
     /** API-024 수집 끝내기: 자료와 후속 작업을 회차 단위로 접수하고, 끝내 실패한 그래프 정리(JOB-03)도 다시 접수한다 */
     public MaterialDto.FinishCollectionResponse finishCollection(String token, String handoverId, UUID key) {
         if (token == null) throw new BusinessException(UNAUTHENTICATED);
@@ -154,9 +182,9 @@ public class MaterialService {
 
         return sessions.once(
                 member,
-                "material/" + handoverId + "/retry",
+                "material/" + handoverId + "/retry/" + materialId,      // 키는 경로마다 따로 센다
                 key,
-                Map.of("materialId", materialId),
+                null,
                 MaterialDto.RetryResponse.class,
                 () -> requeueFailed(handover, targetId)
         );

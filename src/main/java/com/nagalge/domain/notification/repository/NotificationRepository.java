@@ -20,7 +20,10 @@ public interface NotificationRepository extends JpaRepository<Notification, Long
     List<Notification> findByMemberIdAndSendAtLessThanEqualOrderBySendAtDesc(String memberId, OffsetDateTime now);
 
     @Modifying
-    @Query("delete from Notification n where n.caseId = :id and (:only = false or (n.kind = 'deletion_notice' and n.sendAt > :now))")
+    @Query("""
+            delete from Notification n where n.caseId = :id
+            and (:only = false or (n.kind = 'deletion_notice' and n.sendAt > :now))
+            """)
     void cancel(String id, boolean only, OffsetDateTime now);
 
     void deleteByInvitationId(String invitationId);

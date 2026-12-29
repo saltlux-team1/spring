@@ -109,7 +109,7 @@ class CloseJobIntegrationTest {
         assertEquals(1, count("handover_metrics", id));
         assertTrue(count("audit_logs", id) > 0);
         assertTrue(Files.exists(survivor));
-        assertNotNull(cases.detail(owner.id(), other));
+        assertNotNull(cases.get(owner.id(), other));
     }
 
     @Test
@@ -121,7 +121,7 @@ class CloseJobIntegrationTest {
 
         worker.runNext();
         assertEquals("waiting/1/LANGSMITH_TIMEOUT/30", job(id));
-        assertThrows(BusinessException.class, () -> cases.detail(owner.id(), id));
+        assertThrows(BusinessException.class, () -> cases.get(owner.id(), id));
         assertFalse(worker.runNext());   // 실행 시각 전에는 다시 하지 않는다
         makeDue(id);
         worker.runNext();
