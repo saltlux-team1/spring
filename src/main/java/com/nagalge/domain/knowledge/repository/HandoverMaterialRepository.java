@@ -92,6 +92,7 @@ public interface HandoverMaterialRepository extends JpaRepository<HandoverMateri
     int enqueueGraphRebuild(@Param("companyId") long companyId, @Param("handoverId") long handoverId,
                             @Param("round") UUID round);
 
+    // 실패한 파일을 지웠거나 다른 파일로 바꿨으면 건의 처리 상태(settle)처럼 그 실패를 기다리지 않는다.
     @Modifying
     @Query(value = """
             update jobs rebuild set run_at = now()
@@ -103,7 +104,14 @@ public interface HandoverMaterialRepository extends JpaRepository<HandoverMateri
                   select 1 from jobs material
                   where material.company_id = rebuild.company_id and material.handover_id = rebuild.handover_id
                     and material.round_key = rebuild.round_key and material.kind = 'material_process'
-                    and (material.status <> 'succeeded' or material.finished_at is null)
+                    and (material.finished_at is null
+                         or (material.status <> 'succeeded' and exists (
+                             select 1 from handover_materials file where file.id = material.target_id
+                               and not exists (
+                                   select 1 from handover_materials replacement
+                                   where replacement.replaces_material_id = file.id
+                               )
+                         )))
               )
               and not exists (
                   select 1 from jsonb_array_elements_text(rebuild.payload -> 'cleanupJobIds') as dependency(id)

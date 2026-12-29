@@ -86,7 +86,7 @@ public class MaterialRoundService {
         if (datedAt != null)
             jdbc.sql("update handover_materials set file_dated_at = :datedAt where id = :id")
                     .param("datedAt", datedAt).param("id", job.materialId()).update();
-        settle(job.companyId(), job.handoverId(), job.roundKey());
+        settle(job.companyId(), job.handoverId());
     }
 
     public void retryLater(MaterialJob job, Duration delay) {
@@ -100,13 +100,13 @@ public class MaterialRoundService {
         jobs.fail(job, code);
         jobs.setStatus(job.materialId(), "failed", code);
         chunks.deleteAll(job.materialId());
-        settle(job.companyId(), job.handoverId(), job.roundKey());
+        settle(job.companyId(), job.handoverId());
     }
 
     // 회차의 일이 모두 끝났으면 건의 처리 상태를 바꾼다. 그래프 작업(JOB-03)도 끝날 때 부른다.
     // 최신본 고르기(JOB-04) 등록은 여기서 하지 않는다.
-    public void settle(long companyId, long handoverId, UUID roundKey) {
+    public void settle(long companyId, long handoverId) {
         cases.lockHandover(handoverId);
-        jobs.settle(companyId, handoverId, roundKey);
+        jobs.settle(companyId, handoverId);
     }
 }

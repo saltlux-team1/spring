@@ -153,9 +153,11 @@ public class MaterialJobRepository {
                 .update();
     }
 
-    // 끝나지 않은 자료 처리나 이번 회차의 그래프 작업이 있으면 처리 중으로 둔다.
+    // 끝나지 않은 자료 처리나 그래프 작업(JOB-03)이 있으면 처리 중으로 둔다.
     // 실패한 파일을 다른 파일로 바꿨으면 그 실패는 세지 않는다.
-    public void settle(long companyId, long handoverId, UUID roundKey) {
+    // 그래프 작업은 회차를 가리지 않는다. 삭제한 자료가 그래프에 남았는데 완료로 바뀌면 안 된다.
+    // 끝내 실패한 정리가 있으면 마무리 작업은 계속 기다리므로 실패를 먼저 확인한다.
+    public void settle(long companyId, long handoverId) {
         jdbc.sql("""
                         update handovers h
                         set material_status = case
@@ -168,7 +170,11 @@ public class MaterialJobRepository {
                             ) then 'failed'
                             when exists (
                                 select 1 from jobs j where j.handover_id = h.id and j.kind = 'graph_build'
-                                  and j.round_key = :roundKey and j.finished_at is null
+                                  and j.status = 'failed'
+                            ) then 'failed'
+                            when exists (
+                                select 1 from jobs j where j.handover_id = h.id and j.kind = 'graph_build'
+                                  and j.finished_at is null
                             ) then 'processing'
                             else 'completed'
                         end
@@ -180,7 +186,6 @@ public class MaterialJobRepository {
                         """)
                 .param("companyId", companyId)
                 .param("handoverId", handoverId)
-                .param("roundKey", roundKey)
                 .update();
     }
 }
