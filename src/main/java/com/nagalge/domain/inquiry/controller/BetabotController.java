@@ -10,6 +10,7 @@ import org.springframework.http.HttpStatus;
 import org.springframework.security.core.annotation.AuthenticationPrincipal;
 import org.springframework.web.bind.annotation.*;
 
+/** 베타봇 대화 보기 (API-044)와 묻기 (API-045) */
 @RestController
 @RequestMapping("/api/v1/handovers")
 @Tag(name = "베타봇과 문의")
@@ -20,23 +21,27 @@ public class BetabotController {
         this.betabotService = betabotService;
     }
 
+    /** API-044 베타봇 대화 보기 */
     @GetMapping("/{handoverId}/betabot/messages")
     @Operation(operationId = "listBetabotMessages", summary = "베타봇 대화 보기")
-    public Messages listBetabotMessages(
+    public Messages list(
             @AuthenticationPrincipal String token,
             @PathVariable String handoverId
     ) {
+
         return betabotService.list(token, handoverId);
     }
 
+    /** API-045 베타봇에 묻기 */
     @PostMapping("/{handoverId}/betabot/messages")
     @Operation(operationId = "askBetabot", summary = "베타봇에 묻기")
     @ResponseStatus(HttpStatus.CREATED)
-    public Answer askBetabot(
+    public Answer ask(
             @AuthenticationPrincipal String token,
             @PathVariable String handoverId,
             @Valid @RequestBody Ask body
     ) {
+
         return betabotService.ask(token, handoverId, body);
     }
 }

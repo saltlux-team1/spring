@@ -1,15 +1,15 @@
 package com.nagalge.domain.knowledge.service;
 
-import com.nagalge.domain.knowledge.dto.EvidenceDto.Candidate;
-import com.nagalge.domain.knowledge.dto.EvidenceDto.EvidenceKind;
-import com.nagalge.domain.knowledge.dto.EvidenceDto.EvidenceRef;
-import com.nagalge.domain.knowledge.dto.EvidenceDto.Source;
-import com.nagalge.domain.knowledge.dto.EvidenceDto.SourceKind;
+import com.nagalge.domain.evidence.dto.EvidenceDto.Candidate;
+import com.nagalge.domain.evidence.dto.EvidenceDto.EvidenceKind;
+import com.nagalge.domain.evidence.dto.EvidenceDto.EvidenceRef;
+import com.nagalge.domain.evidence.dto.EvidenceDto.Source;
+import com.nagalge.domain.evidence.dto.EvidenceDto.SourceKind;
+import com.nagalge.domain.evidence.repository.EvidenceRepository;
+import com.nagalge.domain.evidence.repository.EvidenceRepository.ChunkRow;
 import com.nagalge.domain.knowledge.dto.GraphApprovalSnapshot.Kind;
 import com.nagalge.domain.knowledge.dto.GraphApprovalSnapshot.Target;
 import com.nagalge.domain.knowledge.dto.GraphExtractionRequest.Scope;
-import com.nagalge.domain.knowledge.repository.EvidenceRepository;
-import com.nagalge.domain.knowledge.repository.EvidenceRepository.ChunkRow;
 import com.nagalge.global.exception.BusinessException;
 import com.nagalge.global.exception.ErrorCode;
 import org.neo4j.driver.exceptions.Neo4jException;
@@ -73,13 +73,13 @@ public class ApprovedEvidenceService {
         }
     }
 
-    static Candidate materialCandidate(ChunkRow chunk, double score) {
+    public static Candidate materialCandidate(ChunkRow chunk, double score) {
         return new Candidate(new EvidenceRef(EvidenceKind.chunk, chunk.getId().toString()),
                 chunk.getContent(), new Source(SourceKind.material, chunk.getFileName(), chunk.getLocation(),
                 chunk.getFileDate()), score, chunk.getDocId(), chunk.getStartChar(), chunk.getEndChar());
     }
 
-    static Long positiveId(String text) {
+    public static Long positiveId(String text) {
         if (text == null || !text.matches("[1-9][0-9]{0,18}")) return null;
         try {
             return Long.valueOf(text);

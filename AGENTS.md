@@ -71,7 +71,7 @@ public class BetabotDto {
 - 의존성은 생성자로 주입하고, 주입받는 필드는 `private final`로 선언한다. 필드 `@Autowired`는 테스트에서만 쓴다.
 - 필드 순서: 상수 → 주입받는 필드 → 그 밖의 상태.
 - 상태값과 숫자는 `private static final` 상수로 뺀다. 여러 클래스가 쓰는 상태값은 해당 엔티티에 `public static final`로 둔다. (`BetabotMessage.ANSWERED`)
-- 상태값과 역할 이름은 `sql/schema.sql`의 CHECK 제약과 철자가 같아야 한다. 짐작해서 쓰지 말고 확인한다.
+- 상태값과 역할 이름은 `src/main/resources/db/migration/`의 CHECK 제약과 철자가 같아야 한다. 짐작해서 쓰지 말고 확인한다.
 - boolean은 뜻이 드러나게 짓는다: `locked`, `answered`, `hasCleanup`. 부정형(`notReady`)은 피한다.
 - `var`는 오른쪽만 봐도 타입을 알 수 있을 때만 쓴다: `var results = new ArrayList<UploadResult>()`.
 - 변수는 쓰기 직전에 선언하고, 한 줄에 하나만 선언한다.
@@ -139,7 +139,7 @@ public Approved approve(...) {
 - 건과 회원을 둘 다 잠글 때는 건을 먼저 잠근다. 순서가 바뀌면 교착이 생긴다.
 - `Idempotency-Key`를 받는 API는 `sessions.once()`로 처리한다.
 - AI 서버 호출은 트랜잭션 밖에서 한다. 확인 → 호출 → 저장으로 나누고, 저장 전에 권한과 상태를 다시 확인한다.
-- 스키마는 `sql/schema.sql`이 기준이다. `ddl-auto`는 `validate`이므로 엔티티와 같이 고친다.
+- 스키마 변경은 `src/main/resources/db/migration/`에 새 버전의 Flyway 마이그레이션을 추가한다. `ddl-auto`는 `validate`이므로 엔티티와 같이 고친다.
 - 엔티티는 `@Getter`, `@NoArgsConstructor(access = PROTECTED)`를 쓴다. setter 대신 뜻이 있는 메서드(`edit`, `finish`)로 바꾼다.
 - SQL 값은 이름 있는 파라미터(`:handoverId`)로 넘긴다. 문자열로 이어 붙이지 않는다.
 
