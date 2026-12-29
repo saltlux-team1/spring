@@ -255,6 +255,7 @@ class MaterialProcessIntegrationTest {
     // ---- 테스트 ----
 
     @Test
+    @DisplayName("파일을 읽고 가려 색인한 뒤 원본을 지운다")
     void processesFilesAndDeletesOnlyMaskedOriginals() throws Exception {
         long html = upload("안내.html", "<p>한빛상사 담당 010-1234-5678, 단가 1,200원</p>");
         long pdf = upload("정산.pdf", pdf("매달 25일 정산, 문의 kim@hanbit.co.kr"));
@@ -286,6 +287,7 @@ class MaterialProcessIntegrationTest {
     }
 
     @Test
+    @DisplayName("거듭 실패한 파일은 원본을 남기고, C도 다시 처리할 수 있다")
     void failedFileKeepsOriginalAndSupervisorCanRetryIt() throws Exception {
         long good = upload("a.html", "<p>정상 파일</p>");
         long bad = upload("b.html", "<p>임베딩 실패</p>");
@@ -337,6 +339,7 @@ class MaterialProcessIntegrationTest {
     }
 
     @Test
+    @DisplayName("읽을 수 없는 파일은 바로 실패하고, 새 파일로 바꾸면 회차가 완료된다")
     void brokenFileFailsAtOnceAndReplacementClearsIt() throws Exception {
         long broken = upload("a.pdf", "{\"success\":false,\"code\":\"ENCRYPTED\"}");
         finish();
@@ -357,6 +360,7 @@ class MaterialProcessIntegrationTest {
     }
 
     @Test
+    @DisplayName("임베딩이 도중에 실패하면 남은 조각부터 이어서 한다")
     void continuesFromUnfinishedChunksWithSameIds() throws Exception {
         var text = new StringBuilder();
         for (int i = 0; i < 60; i++) text.append("<p>").append(i).append("번 문단 ").append("가나다 ".repeat(190)).append("</p>");
@@ -380,6 +384,7 @@ class MaterialProcessIntegrationTest {
     }
 
     @Test
+    @DisplayName("스케줄러가 기다리는 파일을 따로 만든 스레드에서 처리한다")
     void schedulerProcessesWaitingFilesOnItsOwnThread() throws Exception {
         long material = upload("a.html", "<p>글</p>");
         finish();
@@ -389,6 +394,7 @@ class MaterialProcessIntegrationTest {
     }
 
     @Test
+    @DisplayName("크기가 다른 벡터는 저장하지 않고 다시 시도한다")
     void rejectsVectorsOfWrongSize() throws Exception {
         long material = upload("a.html", "<p>글</p>");
         answer = r -> new Reply(200, Map.of("model", "m", "dimension", 2, "aiCalls", List.of(), "vectors",
@@ -400,6 +406,7 @@ class MaterialProcessIntegrationTest {
     }
 
     @Test
+    @DisplayName("처리 도중 건이 종료되면 아무것도 남기지 않는다")
     void keepsNothingWhenHandoverClosesDuringProcessing() throws Exception {
         long material = upload("a.html", "<p>글</p>");
         finish();
@@ -421,6 +428,7 @@ class MaterialProcessIntegrationTest {
     }
 
     @Test
+    @DisplayName("처리 도중 올린 파일은 다음 회차까지 기다린다")
     void uploadDuringProcessingWaitsForNextRound() throws Exception {
         long first = upload("a.html", "<p>글</p>");
         finish();
@@ -435,6 +443,7 @@ class MaterialProcessIntegrationTest {
     }
 
     @Test
+    @DisplayName("감사 기록을 남기지 못하면 다음에 원본 삭제를 마무리한다")
     void auditFailureLeavesDeletionUnfinishedUntilNextTry() throws Exception {
         long material = upload("a.html", "<p>글</p>");
         finish();
@@ -452,6 +461,7 @@ class MaterialProcessIntegrationTest {
     }
 
     @Test
+    @DisplayName("그래프를 뽑지 않은 자료의 원본은 지우지 않는다")
     void keepsOriginalsProcessedWithoutGraph() throws Exception {
         long material = upload("a.html", "<p>글</p>");
         jdbc.update("update handover_materials set status = 'succeeded' where id = ?", material);
@@ -467,6 +477,7 @@ class MaterialProcessIntegrationTest {
     }
 
     @Test
+    @DisplayName("멈춘 작업을 이어받고, 세 번 시도했으면 실패로 끝낸다")
     void takesOverStoppedJobAndGivesUpAfterThreeAttempts() throws Exception {
         long material = upload("a.html", "<p>글</p>");
         finish();
