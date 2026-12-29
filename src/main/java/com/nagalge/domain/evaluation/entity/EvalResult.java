@@ -16,6 +16,18 @@ import java.math.BigDecimal;
 @Table(name = "eval_results")
 @NoArgsConstructor(access = AccessLevel.PROTECTED)
 public class EvalResult {
+    // result. DB 제약에는 correct, wrong도 있지만 쓰지 않는다
+    public static final String PENDING = "pending";
+    public static final String GRADED = "graded";
+    public static final String ERROR = "error";
+
+    // search_mode
+    public static final String GRAPH = "graph";
+    public static final String VECTOR = "vector";
+
+    // 채점 만점. 정확도는 점수 평균을 이 값으로 나눈 것이다
+    public static final int FULL_SCORE = 5;
+
     @Id @GeneratedValue(strategy = GenerationType.IDENTITY)
     private Long id;
     private Long runId;
@@ -49,12 +61,12 @@ public class EvalResult {
         this.optionalFacts = goldenQuestion.getOptionalFacts();
         this.evidenceSpans = goldenQuestion.getEvidenceSpans();
         this.evidence = "[]";
-        this.result = "pending";
+        this.result = PENDING;
         this.costUsd = BigDecimal.ZERO;
     }
 
     public boolean isPending() {
-        return result.equals("pending");
+        return result.equals(PENDING);
     }
 
     /** 답·근거 위치·사실별 판정·점수를 저장한다 */
@@ -64,7 +76,7 @@ public class EvalResult {
         this.factJudgements = factJudgements;
         this.score = (short) score;
         this.costUsd = cost;
-        this.result = "graded";
+        this.result = GRADED;
     }
 
     /** 문항 오류. 받은 데까지(답·근거 위치)는 남긴다 */
@@ -72,6 +84,6 @@ public class EvalResult {
         this.answer = answer;
         this.evidence = evidence;
         this.costUsd = cost;
-        this.result = "error";
+        this.result = ERROR;
     }
 }

@@ -31,6 +31,10 @@ public class AiServerHttp {
     private static final Set<String> FATAL = Set.of(
             "SERVICE_UNAUTHORIZED", "RUN_SCOPE_INVALID", "GRAPH_SCOPE_MISMATCH", "AI_PROVIDER_UNCONFIGURED");
 
+    private static final String RUN_SCOPE_HEADER = "X-Run-Scope";
+    private static final String TRACE_ID_HEADER = "X-Trace-Id";
+    private static final String AI_OUTPUT_INVALID = "AI_OUTPUT_INVALID";
+
     private final RestClient restClient;
     private final String serviceToken;
     private final ObjectMapper objectMapper;
@@ -59,8 +63,8 @@ public class AiServerHttp {
                     .uri(path)
                     .headers(headers -> {
                         headers.setBearerAuth(serviceToken);
-                        headers.set("X-Run-Scope", call.runScope());
-                        headers.set("X-Trace-Id", call.traceId());
+                        headers.set(RUN_SCOPE_HEADER, call.runScope());
+                        headers.set(TRACE_ID_HEADER, call.traceId());
                     })
                     .contentType(MediaType.APPLICATION_JSON)
                     .body(body)
@@ -78,9 +82,9 @@ public class AiServerHttp {
             throw e;
         } catch (RestClientException e) {
             // 성공 응답이지만 본문을 읽지 못함
-            throw new EvalAiException("AI_OUTPUT_INVALID", false, true, path + " " + e.getMessage());
+            throw new EvalAiException(AI_OUTPUT_INVALID, false, true, path + " " + e.getMessage());
         }
-        if (result == null) throw new EvalAiException("AI_OUTPUT_INVALID", false, true, path + " 빈 응답");
+        if (result == null) throw new EvalAiException(AI_OUTPUT_INVALID, false, true, path + " 빈 응답");
         return result;
     }
 

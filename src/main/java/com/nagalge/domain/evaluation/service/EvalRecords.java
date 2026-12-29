@@ -4,7 +4,6 @@ import com.nagalge.domain.evaluation.dto.EvalAiDto.*;
 import com.nagalge.domain.evaluation.entity.EvalResult;
 import com.nagalge.domain.evaluation.entity.EvalRun;
 import org.springframework.stereotype.Component;
-import tools.jackson.core.type.TypeReference;
 import tools.jackson.databind.ObjectMapper;
 
 import java.math.BigDecimal;
@@ -20,9 +19,6 @@ import java.util.UUID;
  */
 @Component
 public class EvalRecords {
-    private static final TypeReference<List<Span>> SPANS = new TypeReference<>() {};
-    private static final TypeReference<List<FactJudgement>> JUDGEMENTS = new TypeReference<>() {};
-
     private final ObjectMapper objectMapper;
 
     public EvalRecords(ObjectMapper objectMapper) {
@@ -36,19 +32,19 @@ public class EvalRecords {
 
     /** 검색 방식별 집계. 정확도 = 채점한 문항 점수 평균 ÷ 5, 검색 지표는 채점한 문항만으로 */
     List<ModeSummary> toModeSummaries(EvalRun run, List<EvalResult> rows) {
-        List<String> modes = run.getSearchMode().equals("compare") ? List.of("graph", "vector") : List.of("graph");
+        List<String> modes = EvalRun.toResultModes(run.getSearchMode());
         List<ModeSummary> summaries = new ArrayList<>();
         for (String mode : modes) {
             List<EvalResult> modeRows = rows.stream().filter(result -> result.getSearchMode().equals(mode)).toList();
-            List<EvalResult> graded = modeRows.stream().filter(result -> result.getResult().equals("graded")).toList();
+            List<EvalResult> graded = modeRows.stream().filter(result -> result.getResult().equals(EvalResult.GRADED)).toList();
             OptionalDouble averageScore = graded.stream().mapToInt(result -> result.getScore().intValue()).average();
             RetrievalMetrics.Summary metrics = RetrievalMetrics.average(graded.stream()
-                    .map(result -> RetrievalMetrics.of(read(result.getEvidence(), SPANS, List.of()),
-                            read(result.getEvidenceSpans(), SPANS, null)))
+                    .map(result -> RetrievalMetrics.of(EvalJson.readList(objectMapper, result.getEvidence(), EvalJson.SPANS),
+                            EvalJson.readList(objectMapper, result.getEvidenceSpans(), EvalJson.SPANS)))
                     .toList());
-            summaries.add(new ModeSummary(mode, averageScore.isPresent() ? averageScore.getAsDouble() / 5 : null,
+            summaries.add(new ModeSummary(mode, averageScore.isPresent() ? averageScore.getAsDouble() / EvalResult.FULL_SCORE : null,
                     metrics.recallAt5(), metrics.precisionAt5(), metrics.mrr(), graded.size(),
-                    (int) modeRows.stream().filter(result -> result.getResult().equals("error")).count(),
+                    (int) modeRows.stream().filter(result -> result.getResult().equals(EvalResult.ERROR)).count(),
                     modeRows.stream().map(EvalResult::getCostUsd).reduce(BigDecimal.ZERO, BigDecimal::add)));
         }
         return summaries;
@@ -56,11 +52,7 @@ public class EvalRecords {
 
     private RecordItem toRecordItem(EvalResult result) {
         return new RecordItem(result.getId().toString(), result.getSearchMode(), result.getQuestion(), result.getExpectedAnswer(), result.getAnswer(), result.getResult(),
-                result.getScore() == null ? null : result.getScore().intValue(), read(result.getFactJudgements(), JUDGEMENTS, List.of()),
-                read(result.getEvidenceSpans(), SPANS, List.of()), read(result.getEvidence(), SPANS, List.of()));
-    }
-
-    private <T> T read(String raw, TypeReference<T> type, T fallback) {
-        return raw == null ? fallback : objectMapper.readValue(raw, type);
+                result.getScore() == null ? null : result.getScore().intValue(), EvalJson.readList(objectMapper, result.getFactJudgements(), EvalJson.JUDGEMENTS),
+                EvalJson.readList(objectMapper, result.getEvidenceSpans(), EvalJson.SPANS), EvalJson.readList(objectMapper, result.getEvidence(), EvalJson.SPANS));
     }
 }

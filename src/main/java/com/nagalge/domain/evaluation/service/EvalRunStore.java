@@ -4,17 +4,18 @@ import com.nagalge.domain.account.service.Sessions;
 import com.nagalge.domain.evaluation.dto.EvalAiDto.AiCall;
 import com.nagalge.domain.evaluation.entity.EvalResult;
 import com.nagalge.domain.evaluation.entity.EvalRun;
+import com.nagalge.domain.evaluation.repository.EvalAiCallRepository;
 import com.nagalge.domain.evaluation.repository.EvalResultRepository;
 import com.nagalge.domain.evaluation.repository.EvalRunRepository;
-import org.springframework.jdbc.core.JdbcTemplate;
 import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Transactional;
 
 import java.math.BigDecimal;
-import java.sql.Timestamp;
 import java.time.Duration;
+import java.time.OffsetDateTime;
 import java.util.List;
 import java.util.Objects;
+import java.util.Optional;
 import java.util.UUID;
 
 /**
@@ -27,14 +28,14 @@ public class EvalRunStore {
     private final Sessions sessions;
     private final EvalRunRepository evalRunRepository;
     private final EvalResultRepository evalResultRepository;
-    private final JdbcTemplate jdbcTemplate;
+    private final EvalAiCallRepository evalAiCallRepository;
 
     public EvalRunStore(Sessions sessions, EvalRunRepository evalRunRepository, EvalResultRepository evalResultRepository,
-                        JdbcTemplate jdbcTemplate) {
+                        EvalAiCallRepository evalAiCallRepository) {
         this.sessions = sessions;
         this.evalRunRepository = evalRunRepository;
         this.evalResultRepository = evalResultRepository;
-        this.jdbcTemplate = jdbcTemplate;
+        this.evalAiCallRepository = evalAiCallRepository;
     }
 
     /** 실행권을 다른 작업자가 가져갔거나 실행이 이미 끝남 */
@@ -45,38 +46,47 @@ public class EvalRunStore {
     }
 
     /** 실행권과 평가 전용 회사·건 */
-    public record Claim(long runId, UUID lease, long companyId, long handoverId) {}
+    public record Claim(
+            long runId,
+            UUID lease,
+            long companyId,
+            long handoverId
+    ) {}
 
-    public Claim claimRun(Duration leaseTime) {
+    /** JOB-10: 진행 중인 실행 하나를 잡는다 */
+    public Optional<Claim> claimRun(Duration leaseTime) {
         UUID lease = UUID.randomUUID();
-        var now = sessions.now();
-        Long runId = evalRunRepository.claimRun(lease, now, now.plus(leaseTime));
-        if (runId == null) return null;
-        EvalRun run = evalRunRepository.findById(runId).orElseThrow();
-        return new Claim(runId, lease, evalRunRepository.findCompanyId(run.getHandoverId()), run.getHandoverId());
+        OffsetDateTime now = sessions.now();
+
+        return evalRunRepository.claimRun(lease, now, now.plus(leaseTime)).map(runId -> toClaim(runId, lease));
     }
 
-    /** JOB-11: 접수된 기록 재시도 하나를 잡는다. 없으면 null */
-    public Claim claimRecordRetry(Duration leaseTime) {
+    /** JOB-11: 접수된 기록 재시도 하나를 잡는다 */
+    public Optional<Claim> claimRecordRetry(Duration leaseTime) {
         UUID lease = UUID.randomUUID();
-        var now = sessions.now();
-        Long runId = evalRunRepository.claimRecordRetry(lease, now, now.plus(leaseTime));
-        if (runId == null) return null;
-        EvalRun run = evalRunRepository.findById(runId).orElseThrow();
-        return new Claim(runId, lease, evalRunRepository.findCompanyId(run.getHandoverId()), run.getHandoverId());
+        OffsetDateTime now = sessions.now();
+
+        return evalRunRepository.claimRecordRetry(lease, now, now.plus(leaseTime)).map(runId -> toClaim(runId, lease));
+    }
+
+    private Claim toClaim(long runId, UUID lease) {
+        long handoverId = evalRunRepository.findById(runId).orElseThrow().getHandoverId();
+
+        return new Claim(runId, lease, evalRunRepository.findCompanyId(handoverId), handoverId);
     }
 
     private EvalRun lockHeldRun(Claim claim, Duration leaseTime) {
-        EvalRun run = evalRunRepository.lockById(claim.runId());
-        if (run == null || !run.heldBy(claim.lease())) throw new LeaseLost(claim.runId());
+        EvalRun run = evalRunRepository.lockById(claim.runId())
+                .filter(locked -> locked.heldBy(claim.lease()))
+                .orElseThrow(() -> new LeaseLost(claim.runId()));
         run.extendLease(sessions.now().plus(leaseTime));
         return run;
     }
 
-    /** 실행권을 늘리고 다음 대기 문항을 준다. 없으면 null */
-    public EvalResult nextPending(Claim claim, Duration leaseTime) {
+    /** 실행권을 늘리고 다음 대기 문항을 준다 */
+    public Optional<EvalResult> findNextPending(Claim claim, Duration leaseTime) {
         lockHeldRun(claim, leaseTime);
-        return evalResultRepository.findFirstByRunIdAndResultOrderByIdAsc(claim.runId(), "pending");
+        return evalResultRepository.findFirstByRunIdAndResultOrderByIdAsc(claim.runId(), EvalResult.PENDING);
     }
 
     public void saveGraded(Claim claim, Duration leaseTime, long resultId, String answer, String evidence,
@@ -85,7 +95,7 @@ public class EvalRunStore {
         EvalResult result = evalResultRepository.findById(resultId).orElseThrow();
         if (!result.isPending()) return;
         result.markGraded(answer, evidence, factJudgements, score, sumCost(calls));
-        saveCalls(claim, calls);
+        evalAiCallRepository.saveAll(claim.companyId(), claim.handoverId(), calls);
     }
 
     public void saveError(Claim claim, Duration leaseTime, long resultId, String answer, String evidence,
@@ -94,7 +104,7 @@ public class EvalRunStore {
         EvalResult result = evalResultRepository.findById(resultId).orElseThrow();
         if (!result.isPending()) return;
         result.markError(answer, evidence, sumCost(calls));
-        saveCalls(claim, calls);
+        evalAiCallRepository.saveAll(claim.companyId(), claim.handoverId(), calls);
     }
 
     public void fail(Claim claim, Duration leaseTime, String code) {
@@ -115,8 +125,9 @@ public class EvalRunStore {
     }
 
     private EvalRun lockHeldRecordRetry(Claim claim, Duration leaseTime) {
-        EvalRun run = evalRunRepository.lockById(claim.runId());
-        if (run == null || !run.heldForRecordBy(claim.lease())) throw new LeaseLost(claim.runId());
+        EvalRun run = evalRunRepository.lockById(claim.runId())
+                .filter(locked -> locked.heldForRecordBy(claim.lease()))
+                .orElseThrow(() -> new LeaseLost(claim.runId()));
         run.extendLease(sessions.now().plus(leaseTime));
         return run;
     }
@@ -149,26 +160,5 @@ public class EvalRunStore {
                 .map(AiCall::costUsd)
                 .filter(Objects::nonNull)
                 .reduce(BigDecimal.ZERO, BigDecimal::add);
-    }
-
-    // 외부 모델 호출 기록 (TBL-030). 한 문항의 저장 한 번을 response_id 하나로 묶고, 호출 참조로 구분한다
-    private void saveCalls(Claim claim, List<AiCall> calls) {
-        UUID responseId = UUID.randomUUID();
-        for (AiCall call : calls) {
-            jdbcTemplate.update("""
-                    insert into ai_calls (company_id, handover_id, purpose, trace_id, response_id, call_ref, sent_at,
-                        model, prompt_version, reasoning_setting, input_tokens, output_tokens, cache_read_tokens,
-                        cache_write_tokens, first_token_ms, total_ms, result, stop_reason, cost_usd)
-                    values (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
-                    on conflict (company_id, handover_id, response_id, call_ref) do nothing
-                    """,
-                    claim.companyId(), claim.handoverId(), call.purpose(), call.traceId(), responseId,
-                    call.callRef(), Timestamp.from(call.sentAt().toInstant()), call.model(),
-                    call.promptVersion() == null ? "none" : call.promptVersion(),
-                    call.reasoningSetting() == null ? "none" : call.reasoningSetting(),
-                    call.inputTokens(), call.outputTokens(), call.cacheReadTokens(), call.cacheWriteTokens(),
-                    call.firstTokenMs(), call.totalMs(), call.result(), call.stopReason(),
-                    call.costUsd() == null ? BigDecimal.ZERO : call.costUsd());
-        }
     }
 }

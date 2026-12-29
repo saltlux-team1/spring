@@ -5,12 +5,13 @@ import org.springframework.data.jpa.repository.*;
 
 import java.math.BigDecimal;
 import java.util.List;
+import java.util.Optional;
 
 public interface EvalResultRepository extends JpaRepository<EvalResult, Long> {
     List<EvalResult> findByRunIdOrderByIdAsc(Long runId);
 
     // JOB-10: 대기 문항을 id 순으로 하나씩. 중단 뒤에도 남은 대기 문항부터 이어 간다
-    EvalResult findFirstByRunIdAndResultOrderByIdAsc(Long runId, String result);
+    Optional<EvalResult> findFirstByRunIdAndResultOrderByIdAsc(Long runId, String result);
 
     interface RunProgress {
         Long getRunId();

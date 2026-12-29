@@ -15,6 +15,10 @@ import java.time.OffsetDateTime;
 @Table(name = "golden_questions")
 @NoArgsConstructor(access = AccessLevel.PROTECTED)
 public class GoldenQuestion {
+    // purpose
+    public static final String DEV = "dev";     // 개발용
+    public static final String TEST = "test";   // 시험용
+
     @Id @GeneratedValue(strategy = GenerationType.IDENTITY)
     private Long id;
     private String purpose;

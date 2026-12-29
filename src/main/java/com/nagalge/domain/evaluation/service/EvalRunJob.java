@@ -10,7 +10,6 @@ import org.slf4j.LoggerFactory;
 import org.springframework.beans.factory.annotation.Value;
 import org.springframework.scheduling.annotation.Scheduled;
 import org.springframework.stereotype.Component;
-import tools.jackson.core.type.TypeReference;
 import tools.jackson.databind.ObjectMapper;
 
 import java.time.Duration;
@@ -28,7 +27,6 @@ import java.util.*;
 @Component
 public class EvalRunJob {
     private static final Logger log = LoggerFactory.getLogger(EvalRunJob.class);
-    private static final TypeReference<List<String>> STRINGS = new TypeReference<>() {};
 
     private final EvalRunStore evalRunStore;
     private final BetabotAnswers betabotAnswers;
@@ -65,8 +63,13 @@ public class EvalRunJob {
 
     /** 실행 하나를 잡아 끝까지(또는 실행권을 잃을 때까지) 처리한다. 잡은 실행이 없으면 false */
     public boolean runOnce() {
-        Claim claim = evalRunStore.claimRun(lease);
-        if (claim == null) return false;
+        Optional<Claim> claim = evalRunStore.claimRun(lease);
+        claim.ifPresent(this::evaluateSafely);
+
+        return claim.isPresent();
+    }
+
+    private void evaluateSafely(Claim claim) {
         try {
             evaluate(claim);
         } catch (LeaseLost e) {
@@ -75,21 +78,21 @@ public class EvalRunJob {
             // 예상하지 못한 오류: 실행권이 만료되면 다음 작업자가 대기 문항부터 다시 한다
             log.error("평가 실행 {} 처리 중 오류", claim.runId(), e);
         }
-        return true;
     }
 
     private void evaluate(Claim claim) {
         Scope scope = new Scope(Long.toString(claim.companyId()), Long.toString(claim.handoverId()));
-        EvalResult result;
-        while ((result = evalRunStore.nextPending(claim, lease)) != null) {
+        Optional<EvalResult> pending = evalRunStore.findNextPending(claim, lease);
+        while (pending.isPresent()) {
             try {
-                evaluateQuestion(claim, scope, result);
+                evaluateQuestion(claim, scope, pending.get());
             } catch (EvalAiException e) {
                 // 전체 진행 불가: 남은 문항은 대기로 둔 채 실행을 끝낸다
                 log.error("평가 실행 {} 실패: {}", claim.runId(), e.getMessage());
                 evalRunStore.fail(claim, lease, e.code());
                 return;
             }
+            pending = evalRunStore.findNextPending(claim, lease);
         }
         record(claim, scope);
     }
@@ -120,8 +123,8 @@ public class EvalRunJob {
         Grade grade;
         try {
             grade = grading.grade(call, new GradeRequest(scope, Long.toString(claim.runId()), result.getId().toString(),
-                    result.getQuestion(), result.getExpectedAnswer(), read(result.getRequiredFacts(), STRINGS, List.of()),
-                    read(result.getOptionalFacts(), STRINGS, List.of()), answer.answer()));
+                    result.getQuestion(), result.getExpectedAnswer(), EvalJson.readList(objectMapper, result.getRequiredFacts(), EvalJson.FACTS),
+                    EvalJson.readList(objectMapper, result.getOptionalFacts(), EvalJson.FACTS), answer.answer()));
         } catch (EvalAiException e) {
             if (e.fatal()) throw e;
             log.warn("평가 결과 {} 채점 실패: {}", result.getId(), e.getMessage());
@@ -140,7 +143,7 @@ public class EvalRunJob {
                 return betabotAnswers.answer(call, request);
             } catch (EvalAiException e) {
                 if (e.fatal() || !e.retryable() || attempt >= answerAttempts) throw e;
-                sleep(answerRetryWaitMs);
+                RetryWait.sleep(answerRetryWaitMs);
             }
         }
     }
@@ -161,19 +164,5 @@ public class EvalRunJob {
     // TODO(X-Run-Scope) 서명 방식이 정해지면 백엔드가 발급한 토큰으로 바꾼다 (EVAL_PENDING_INTEGRATIONS.md)
     static String runScope(Claim claim) {
         return "eval-run:" + claim.runId();
-    }
-
-    private <T> T read(String raw, TypeReference<T> type, T fallback) {
-        return raw == null ? fallback : objectMapper.readValue(raw, type);
-    }
-
-    private static void sleep(long ms) {
-        if (ms <= 0) return;
-        try {
-            Thread.sleep(ms);
-        } catch (InterruptedException e) {
-            Thread.currentThread().interrupt();
-            throw new IllegalStateException(e);
-        }
     }
 }

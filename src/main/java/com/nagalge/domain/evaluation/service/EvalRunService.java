@@ -21,7 +21,12 @@ import java.util.*;
 @Transactional
 public class EvalRunService {
     // 용도별로 사실 등록이 끝나 있어야 하는 문항 수
-    static final int DEV_MIN = 100, TEST_MIN = 300;
+    static final int DEV_MIN = 100;
+    static final int TEST_MIN = 300;
+
+    private static final String SUPER_ADMIN = "super_admin";
+    // 이미 기록이 끝난 실행에 다시 시도를 눌렀을 때의 안내 (API-056)
+    private static final String ALREADY_DONE = "already_done";
 
     private final Sessions sessions;
     private final EvalRunRepository evalRunRepository;
@@ -40,7 +45,7 @@ public class EvalRunService {
 
     /** API-057 평가 결과 목록. 결과 행을 모두 읽지 않고 DB 에서 집계한 값으로 만든다 */
     public ListResponse list(String token) {
-        sessions.current(token).require("super_admin");
+        sessions.current(token).require(SUPER_ADMIN);
         Map<Long, Progress> progress = new HashMap<>();
         for (var row : evalResultRepository.findProgressByRun()) {
             progress.put(row.getRunId(), new Progress(row.getDone().intValue(), row.getTotal().intValue()));
@@ -58,7 +63,7 @@ public class EvalRunService {
 
     /** API-058 평가 결과 보기. 저장해 둔 값만 쓰므로 LangSmith 가 열리지 않아도 보인다 */
     public DetailResponse get(String token, String runId) {
-        sessions.current(token).require("super_admin");
+        sessions.current(token).require(SUPER_ADMIN);
         EvalRun run = evalRunRepository.findById(Sessions.parseId(runId)).orElseThrow(() -> new BusinessException(NOT_FOUND));
         return evalRunDetails.toDetail(run, evalResultRepository.findByRunIdOrderByIdAsc(run.getId()));
     }
@@ -69,7 +74,7 @@ public class EvalRunService {
      */
     public RunResponse start(String token, UUID key, StartRequest body) {
         Member member = sessions.current(token);
-        member.require("super_admin");
+        member.require(SUPER_ADMIN);
         return sessions.once(member, "eval-run", key, body, RunResponse.class, () -> startNew(member, key, body));
     }
 
@@ -77,28 +82,28 @@ public class EvalRunService {
         evalRunRepository.lockStart();
         long memberId = Long.parseLong(member.id());
         // 요청 기록(24시간)이 지난 뒤 같은 키로 다시 와도 실행을 두 번 만들지 않는다 (eval_runs_request_key)
-        EvalRun same = evalRunRepository.findByStartedByAndRequestKey(memberId, key);
+        EvalRun same = evalRunRepository.findByStartedByAndRequestKey(memberId, key).orElse(null);
         if (same != null) {
             if (!same.getPurpose().equals(body.purpose()) || !same.getSearchMode().equals(body.searchMode())) {
                 throw new BusinessException(IDEMPOTENCY_CONFLICT);
             }
             return new RunResponse(Run.of(same, evalResultRepository.findByRunIdOrderByIdAsc(same.getId())));
         }
-        if (evalRunRepository.existsByStatus("running")) throw new BusinessException(EVAL_RUNNING);
+        if (evalRunRepository.existsByStatus(EvalRun.RUNNING)) throw new BusinessException(EVAL_RUNNING);
 
         // 복사가 끝날 때까지 골든셋 교체(API-051)를 막는다
         goldenQuestionRepository.lockForCopy();
-        if (goldenQuestionRepository.countByPurposeAndRequiredFactsIsNotNull("dev") < DEV_MIN
-                || goldenQuestionRepository.countByPurposeAndRequiredFactsIsNotNull("test") < TEST_MIN) {
+        if (goldenQuestionRepository.countByPurposeAndRequiredFactsIsNotNull(GoldenQuestion.DEV) < DEV_MIN
+                || goldenQuestionRepository.countByPurposeAndRequiredFactsIsNotNull(GoldenQuestion.TEST) < TEST_MIN) {
             throw new BusinessException(GOLDEN_SET_SHORT);
         }
 
-        Long evaluationHandoverId = evalRunRepository.findEvaluationHandoverId();
-        if (evaluationHandoverId == null) evaluationHandoverId = evalRunRepository.createEvaluationHandover();
+        Long evaluationHandoverId = evalRunRepository.findEvaluationHandoverId()
+                .orElseGet(evalRunRepository::createEvaluationHandover);
         EvalRun run = evalRunRepository.save(new EvalRun(evaluationHandoverId, body.purpose(), body.searchMode(), key, memberId,
                 sessions.now()));
 
-        List<String> modes = body.searchMode().equals("compare") ? List.of("graph", "vector") : List.of("graph");
+        List<String> modes = EvalRun.toResultModes(body.searchMode());
         List<EvalResult> rows = new ArrayList<>();
         // 질문·기대 답·사실·정답 구간을 이 실행에 고정한다
         for (GoldenQuestion goldenQuestion : goldenQuestionRepository.findByPurposeAndRequiredFactsIsNotNullOrderByIdAsc(body.purpose())) {
@@ -114,21 +119,20 @@ public class EvalRunService {
      */
     public RecordRetryResponse retryRecord(String token, String runId, UUID key) {
         Member member = sessions.current(token);
-        member.require("super_admin");
+        member.require(SUPER_ADMIN);
         long id = Sessions.parseId(runId);
         return sessions.once(member, "eval-record-retry", key, new RecordRetryRequest(runId), RecordRetryResponse.class,
                 () -> acceptRecordRetry(id, key));
     }
 
     private RecordRetryResponse acceptRecordRetry(long id, UUID key) {
-        EvalRun run = evalRunRepository.lockById(id);
-        if (run == null) throw new BusinessException(NOT_FOUND);
+        EvalRun run = evalRunRepository.lockById(id).orElseThrow(() -> new BusinessException(NOT_FOUND));
         // 이미 기록이 끝났으면 다시 기록하지 않고 기존 결과를 준다
-        if (run.getStatus().equals("completed")) {
-            return new RecordRetryResponse(Run.of(run, evalResultRepository.findByRunIdOrderByIdAsc(id)), "already_done");
+        if (run.getStatus().equals(EvalRun.COMPLETED)) {
+            return new RecordRetryResponse(Run.of(run, evalResultRepository.findByRunIdOrderByIdAsc(id)), ALREADY_DONE);
         }
         // 모든 문항을 처리했고 LangSmith 기록만 실패한 실행만 (JOB-10 은 그때만 record_failed 로 끝낸다)
-        if (!run.getStatus().equals("record_failed")) throw new BusinessException(NOT_RETRYABLE);
+        if (!run.getStatus().equals(EvalRun.RECORD_FAILED)) throw new BusinessException(NOT_RETRYABLE);
         // 요청 기록(24시간)이 지난 뒤 같은 키로 다시 오면 새로 접수하지 않고 지금 상태를 준다.
         // JOB-11 이 처리 중이면 접수를 하나로 둔다 (acceptRecordRetry)
         if (!run.recordRetryAcceptedWith(key)) run.acceptRecordRetry(key);

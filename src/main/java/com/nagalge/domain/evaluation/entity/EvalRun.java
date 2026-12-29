@@ -9,6 +9,7 @@ import org.hibernate.type.SqlTypes;
 
 import java.time.OffsetDateTime;
 import java.util.Arrays;
+import java.util.List;
 import java.util.UUID;
 
 // 평가 실행 (TBL-024). 진행 중(running)인 실행은 동시에 하나만 있다 (eval_runs_one_running)
@@ -17,6 +18,16 @@ import java.util.UUID;
 @Table(name = "eval_runs")
 @NoArgsConstructor(access = AccessLevel.PROTECTED)
 public class EvalRun {
+    // status
+    public static final String RUNNING = "running";
+    public static final String COMPLETED = "completed";
+    public static final String FAILED = "failed";
+    public static final String RECORD_FAILED = "record_failed";   // 채점은 끝났고 LangSmith 기록만 실패
+
+    // search_mode. compare는 문항마다 graph와 vector를 모두 평가한다
+    public static final String GRAPH = "graph";
+    public static final String COMPARE = "compare";
+
     @Id @GeneratedValue(strategy = GenerationType.IDENTITY)
     private Long id;
     // 평가 전용 건 (handovers.is_evaluation)
@@ -47,15 +58,20 @@ public class EvalRun {
         this.handoverId = handoverId;
         this.purpose = purpose;
         this.searchMode = searchMode;
-        this.status = "running";
+        this.status = RUNNING;
         this.requestKey = requestKey;
         this.startedBy = startedBy;
         this.startedAt = now;
     }
 
+    /** 결과 행을 만들 검색 방식 */
+    public static List<String> toResultModes(String searchMode) {
+        return searchMode.equals(COMPARE) ? List.of(EvalResult.GRAPH, EvalResult.VECTOR) : List.of(EvalResult.GRAPH);
+    }
+
     /** JOB-10 이 실행권을 잡고 있는지 */
     public boolean heldBy(UUID lease) {
-        return status.equals("running") && lease.equals(leaseToken);
+        return status.equals(RUNNING) && lease.equals(leaseToken);
     }
 
     /** API-056 이 이 요청 키로 이미 접수했는지 */
@@ -77,7 +93,7 @@ public class EvalRun {
 
     /** JOB-11 이 기록 재시도 실행권을 잡고 있는지 */
     public boolean heldForRecordBy(UUID lease) {
-        return status.equals("record_failed") && recordRetryPending && lease.equals(leaseToken);
+        return status.equals(RECORD_FAILED) && recordRetryPending && lease.equals(leaseToken);
     }
 
     public void extendLease(OffsetDateTime until) {
@@ -91,13 +107,13 @@ public class EvalRun {
     }
 
     public void complete(String url, OffsetDateTime now) {
-        finish("completed", null, now);
+        finish(COMPLETED, null, now);
         langsmithUrl = url;
     }
 
     /** 채점은 끝났고 LangSmith 기록만 실패. API-056(JOB-11)으로 다시 기록한다 */
     public void recordFailed(String code, OffsetDateTime now) {
-        finish("record_failed", code, now);
+        finish(RECORD_FAILED, code, now);
     }
 
     /**
@@ -105,7 +121,7 @@ public class EvalRun {
      * (채점을 다시 하지 않았으므로 finished_at 은 처음 끝낸 시각이다)
      */
     public void recordRetried(String url) {
-        status = "completed";
+        status = COMPLETED;
         failureCode = null;
         langsmithUrl = url;
         endRecordRetry();
@@ -125,7 +141,7 @@ public class EvalRun {
 
     /** 전체 진행 불가 (인증·설정·미연결) */
     public void fail(String code, OffsetDateTime now) {
-        finish("failed", code, now);
+        finish(FAILED, code, now);
     }
 
     private void finish(String status, String code, OffsetDateTime now) {

@@ -15,10 +15,19 @@ public final class RetrievalMetrics {
     private RetrievalMetrics() {}
 
     /** 문항 하나의 점수 */
-    public record Scores(double recall, double precision, double reciprocalRank) {}
+    public record Scores(
+            double recall,
+            double precision,
+            double reciprocalRank
+    ) {}
 
     /** 여러 문항의 평균. 정답 구간이 있는 문항이 없으면 null */
-    public record Summary(Double recallAt5, Double precisionAt5, Double mrr, int questions) {}
+    public record Summary(
+            Double recallAt5,
+            Double precisionAt5,
+            Double mrr,
+            int questions
+    ) {}
 
     public static boolean hit(Span found, Span gold) {
         return found.docId() != null && found.docId().equals(gold.docId())

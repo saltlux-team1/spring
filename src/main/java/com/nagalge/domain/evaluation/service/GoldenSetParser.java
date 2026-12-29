@@ -5,6 +5,7 @@ import static com.nagalge.global.exception.ErrorCode.VALIDATION_FAILED;
 
 import com.nagalge.domain.evaluation.dto.GoldenSetDto.Edit;
 import com.nagalge.domain.evaluation.dto.GoldenSetDto.Row;
+import com.nagalge.domain.evaluation.entity.GoldenQuestion;
 import com.nagalge.global.exception.BusinessException;
 import com.nagalge.global.response.FieldErrorDetail;
 import com.nagalge.global.response.RowErrorDetail;
@@ -29,7 +30,14 @@ import java.util.*;
 @Component
 public class GoldenSetParser {
     // 골든셋은 개발용 100 + 시험용 300 (DEC-032)
-    public static final Map<String, Integer> REQUIRED_COUNTS = Map.of("dev", 100, "test", 300);
+    public static final Map<String, Integer> REQUIRED_COUNTS = Map.of(GoldenQuestion.DEV, 100, GoldenQuestion.TEST, 300);
+
+    // 입력 오류 이유 코드
+    private static final String REQUIRED = "required";
+    private static final String INVALID_FORMAT = "invalid_format";
+    private static final String OUT_OF_RANGE = "out_of_range";
+    private static final String COUNT_MISMATCH = "count_mismatch";
+    private static final String DUPLICATE_QUESTION = "DUPLICATE_QUESTION";
 
     private final ObjectMapper objectMapper;
 
@@ -42,10 +50,10 @@ public class GoldenSetParser {
         try {
             root = objectMapper.readTree(file);
         } catch (JacksonException e) {
-            throw invalid(List.of(new FieldErrorDetail("file", "invalid_format")), null);
+            throw invalid(List.of(new FieldErrorDetail("file", INVALID_FORMAT)), null);
         }
         if (root == null || !root.isArray()) {
-            throw invalid(List.of(new FieldErrorDetail("file", "invalid_format")), null);
+            throw invalid(List.of(new FieldErrorDetail("file", INVALID_FORMAT)), null);
         }
 
         List<FieldErrorDetail> errors = new ArrayList<>();
@@ -59,14 +67,14 @@ public class GoldenSetParser {
             String path = "rows[" + rowNumber + "].";
             JsonNode item = root.get(i);
             if (!item.isObject()) {
-                errors.add(new FieldErrorDetail("rows[" + rowNumber + "]", "invalid_format"));
+                errors.add(new FieldErrorDetail("rows[" + rowNumber + "]", INVALID_FORMAT));
                 continue;
             }
             int before = errors.size();
 
             String purpose = readText(item, "purpose", path, errors);
             if (purpose != null && !REQUIRED_COUNTS.containsKey(purpose)) {
-                errors.add(new FieldErrorDetail(path + "purpose", "invalid_format"));
+                errors.add(new FieldErrorDetail(path + "purpose", INVALID_FORMAT));
                 purpose = null;
             }
             Content content = readContent(item, path, errors);
@@ -74,7 +82,7 @@ public class GoldenSetParser {
             if (purpose != null) counts.merge(purpose, 1, Integer::sum);
             // 용도가 달라도 같은 질문은 둘 수 없다. 나중에 나온 문항을 표시한다
             if (content.question() != null && !questions.add(content.question())) {
-                rowErrors.add(new RowErrorDetail(rowNumber, "DUPLICATE_QUESTION"));
+                rowErrors.add(new RowErrorDetail(rowNumber, DUPLICATE_QUESTION));
             }
             if (errors.size() == before) {
                 rows.add(new Row(purpose, content.question(), content.expectedAnswer(), objectMapper.writeValueAsString(content.requiredFacts()),
@@ -84,7 +92,7 @@ public class GoldenSetParser {
 
         REQUIRED_COUNTS.forEach((purpose, required) -> {
             if (counts.getOrDefault(purpose, 0).intValue() != required.intValue()) {
-                errors.add(new FieldErrorDetail(purpose + "Count", "count_mismatch"));
+                errors.add(new FieldErrorDetail(purpose + "Count", COUNT_MISMATCH));
             }
         });
 
@@ -100,16 +108,21 @@ public class GoldenSetParser {
         List<FieldErrorDetail> errors = new ArrayList<>();
         Content content = readContent(body, "", errors);
         // 파일(API-051)과 달리 부가 사실도 꼭 보내야 한다. 빠뜨린 요청이 기존 부가 사실을 지우지 않게 한다
-        if (!body.hasNonNull("optionalFacts")) errors.add(new FieldErrorDetail("optionalFacts", "required"));
+        if (!body.hasNonNull("optionalFacts")) errors.add(new FieldErrorDetail("optionalFacts", REQUIRED));
         OffsetDateTime base = readDateTime(body, "baseUpdatedAt", errors);
-        if (!errors.isEmpty()) throw new BusinessException(VALIDATION_FAILED, errors, null);
+        if (!errors.isEmpty()) throw new BusinessException(VALIDATION_FAILED, errors);
         return new Edit(content.question(), content.expectedAnswer(), objectMapper.writeValueAsString(content.requiredFacts()),
                 objectMapper.writeValueAsString(content.optionalFacts()), objectMapper.writeValueAsString(content.spans()), base);
     }
 
     /** 용도를 뺀 문항 내용. 틀린 칸은 errors 에 적는다 */
-    private record Content(String question, String expectedAnswer, ArrayNode requiredFacts,
-                           ArrayNode optionalFacts, ArrayNode spans) {}
+    private record Content(
+            String question,
+            String expectedAnswer,
+            ArrayNode requiredFacts,
+            ArrayNode optionalFacts,
+            ArrayNode spans
+    ) {}
 
     private Content readContent(JsonNode item, String path, List<FieldErrorDetail> errors) {
         return new Content(readText(item, "question", path, errors), readText(item, "expectedAnswer", path, errors),
@@ -123,7 +136,7 @@ public class GoldenSetParser {
         try {
             return OffsetDateTime.parse(value);
         } catch (DateTimeParseException e) {
-            errors.add(new FieldErrorDetail(field, "invalid_format"));
+            errors.add(new FieldErrorDetail(field, INVALID_FORMAT));
             return null;
         }
     }
@@ -132,16 +145,16 @@ public class GoldenSetParser {
     private String readText(JsonNode item, String field, String path, List<FieldErrorDetail> errors) {
         JsonNode node = item.get(field);
         if (node == null || node.isNull()) {
-            errors.add(new FieldErrorDetail(path + field, "required"));
+            errors.add(new FieldErrorDetail(path + field, REQUIRED));
             return null;
         }
         if (!node.isString()) {
-            errors.add(new FieldErrorDetail(path + field, "invalid_format"));
+            errors.add(new FieldErrorDetail(path + field, INVALID_FORMAT));
             return null;
         }
         String value = node.stringValue().strip();
         if (value.isEmpty()) {
-            errors.add(new FieldErrorDetail(path + field, "required"));
+            errors.add(new FieldErrorDetail(path + field, REQUIRED));
             return null;
         }
         return value;
@@ -152,22 +165,22 @@ public class GoldenSetParser {
                             List<FieldErrorDetail> errors) {
         JsonNode node = item.get(field);
         if (node == null || node.isNull()) {
-            if (required) errors.add(new FieldErrorDetail(path + field, "required"));
+            if (required) errors.add(new FieldErrorDetail(path + field, REQUIRED));
             return objectMapper.createArrayNode();
         }
         if (!node.isArray()) {
-            errors.add(new FieldErrorDetail(path + field, "invalid_format"));
+            errors.add(new FieldErrorDetail(path + field, INVALID_FORMAT));
             return null;
         }
         if (required && node.isEmpty()) {
-            errors.add(new FieldErrorDetail(path + field, "required"));
+            errors.add(new FieldErrorDetail(path + field, REQUIRED));
             return null;
         }
         ArrayNode result = objectMapper.createArrayNode();
         for (int i = 0; i < node.size(); i++) {
             JsonNode fact = node.get(i);
             if (!fact.isString() || fact.stringValue().isBlank()) {
-                errors.add(new FieldErrorDetail(path + field + "[" + i + "]", "invalid_format"));
+                errors.add(new FieldErrorDetail(path + field + "[" + i + "]", INVALID_FORMAT));
                 continue;
             }
             result.add(fact.stringValue().strip());
@@ -180,11 +193,11 @@ public class GoldenSetParser {
         String field = "evidence_spans";
         JsonNode node = item.get(field);
         if (node == null || node.isNull()) {
-            errors.add(new FieldErrorDetail(path + field, "required"));
+            errors.add(new FieldErrorDetail(path + field, REQUIRED));
             return null;
         }
         if (!node.isArray()) {
-            errors.add(new FieldErrorDetail(path + field, "invalid_format"));
+            errors.add(new FieldErrorDetail(path + field, INVALID_FORMAT));
             return null;
         }
         ArrayNode result = objectMapper.createArrayNode();
@@ -192,22 +205,22 @@ public class GoldenSetParser {
             String spanPath = path + field + "[" + i + "]";
             JsonNode span = node.get(i);
             if (!span.isObject()) {
-                errors.add(new FieldErrorDetail(spanPath, "invalid_format"));
+                errors.add(new FieldErrorDetail(spanPath, INVALID_FORMAT));
                 continue;
             }
             JsonNode docId = span.get("doc_id");
             boolean valid = true;
             if (docId == null || docId.isNull() || (docId.isString() && docId.stringValue().isBlank())) {
-                errors.add(new FieldErrorDetail(spanPath + ".doc_id", "required"));
+                errors.add(new FieldErrorDetail(spanPath + ".doc_id", REQUIRED));
                 valid = false;
             } else if (!docId.isString()) {
-                errors.add(new FieldErrorDetail(spanPath + ".doc_id", "invalid_format"));
+                errors.add(new FieldErrorDetail(spanPath + ".doc_id", INVALID_FORMAT));
                 valid = false;
             }
             Integer start = readOffset(span, "start_char", spanPath, errors);
             Integer end = readOffset(span, "end_char", spanPath, errors);
             if (start != null && end != null && start >= end) {
-                errors.add(new FieldErrorDetail(spanPath + ".end_char", "out_of_range"));
+                errors.add(new FieldErrorDetail(spanPath + ".end_char", OUT_OF_RANGE));
                 valid = false;
             }
             if (valid && start != null && end != null) {
@@ -223,15 +236,15 @@ public class GoldenSetParser {
     private Integer readOffset(JsonNode span, String field, String path, List<FieldErrorDetail> errors) {
         JsonNode node = span.get(field);
         if (node == null || node.isNull()) {
-            errors.add(new FieldErrorDetail(path + "." + field, "required"));
+            errors.add(new FieldErrorDetail(path + "." + field, REQUIRED));
             return null;
         }
         if (!node.isIntegralNumber() || !node.canConvertToInt()) {
-            errors.add(new FieldErrorDetail(path + "." + field, "invalid_format"));
+            errors.add(new FieldErrorDetail(path + "." + field, INVALID_FORMAT));
             return null;
         }
         if (node.intValue() < 0) {
-            errors.add(new FieldErrorDetail(path + "." + field, "out_of_range"));
+            errors.add(new FieldErrorDetail(path + "." + field, OUT_OF_RANGE));
             return null;
         }
         return node.intValue();

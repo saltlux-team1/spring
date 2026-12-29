@@ -11,6 +11,7 @@ import org.springframework.scheduling.annotation.Scheduled;
 import org.springframework.stereotype.Component;
 
 import java.time.Duration;
+import java.util.Optional;
 import java.util.UUID;
 
 /**
@@ -55,8 +56,13 @@ public class EvalRecordRetryJob {
 
     /** 접수된 기록 재시도 하나를 처리한다. 잡은 것이 없으면 false */
     public boolean runOnce() {
-        Claim claim = evalRunStore.claimRecordRetry(lease);
-        if (claim == null) return false;
+        Optional<Claim> claim = evalRunStore.claimRecordRetry(lease);
+        claim.ifPresent(this::retrySafely);
+
+        return claim.isPresent();
+    }
+
+    private void retrySafely(Claim claim) {
         try {
             retry(claim);
         } catch (LeaseLost e) {
@@ -65,7 +71,6 @@ public class EvalRecordRetryJob {
             // 예상하지 못한 오류: 접수가 남아 있으므로 실행권이 만료되면 다시 한다
             log.error("평가 실행 {} 기록 재시도 중 오류", claim.runId(), e);
         }
-        return true;
     }
 
     private void retry(Claim claim) {
@@ -88,18 +93,8 @@ public class EvalRecordRetryJob {
                 }
                 log.warn("평가 실행 {} LangSmith 기록 재시도 {}/{} 실패: {}", claim.runId(), attempt, attempts,
                         e.getMessage());
-                sleep(retryWaitMs);
+                RetryWait.sleep(retryWaitMs);
             }
-        }
-    }
-
-    private static void sleep(long ms) {
-        if (ms <= 0) return;
-        try {
-            Thread.sleep(ms);
-        } catch (InterruptedException e) {
-            Thread.currentThread().interrupt();
-            throw new IllegalStateException(e);
         }
     }
 }
