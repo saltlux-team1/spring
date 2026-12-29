@@ -2,7 +2,7 @@ package com.nagalge.domain.document.service;
 
 import com.nagalge.domain.document.repository.FollowupJobRepository;
 import com.nagalge.domain.document.repository.FollowupJobRepository.ClaimedFollowupJob;
-import com.nagalge.domain.document.service.FollowupAiClient.FollowupResponse;
+import com.nagalge.domain.document.dto.FollowupAiDto.PlannedFollowups;
 import com.nagalge.domain.document.service.FollowupJobWorker.FollowupRun;
 import com.nagalge.domain.document.service.FollowupResultService.RejectedFollowupResult;
 import org.junit.jupiter.api.AfterEach;
@@ -29,7 +29,7 @@ class FollowupJobSchedulerTest {
     private final FollowupJobRepository jobs = mock(FollowupJobRepository.class);
     private final FollowupRun run = new FollowupRun(
             new ClaimedFollowupJob(9, 17, 42, null, 1, UUID.randomUUID()), List.of(),
-            new FollowupResponse("verification", List.of(), List.of(), List.of()));
+            new PlannedFollowups("verification", List.of(), List.of(), List.of()));
     private final FollowupJobScheduler scheduler = scheduler(Duration.ofSeconds(60));
 
     @AfterEach

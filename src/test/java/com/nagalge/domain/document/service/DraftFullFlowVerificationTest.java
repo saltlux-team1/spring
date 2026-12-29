@@ -1,7 +1,7 @@
 package com.nagalge.domain.document.service;
 
 import com.nagalge.domain.document.repository.DraftJobRepository;
-import com.nagalge.domain.document.service.DraftAiClient.Question;
+import com.nagalge.domain.document.dto.DraftAiDto.Question;
 import com.nagalge.domain.document.service.DraftJobWorker.DraftInput;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.condition.EnabledIfEnvironmentVariable;

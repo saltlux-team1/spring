@@ -1,147 +1,120 @@
 package com.nagalge.domain.document.service;
 
+import com.nagalge.domain.document.dto.DraftAiDto.DraftAnswer;
+import com.nagalge.domain.document.dto.DraftAiDto.WrittenDraft;
+import com.nagalge.domain.document.entity.WorkItem;
+import com.nagalge.domain.document.repository.DraftItemRepository;
 import com.nagalge.domain.document.repository.DraftJobRepository;
 import com.nagalge.domain.document.repository.DraftJobRepository.ClaimedDraftJob;
 import com.nagalge.domain.document.repository.FollowupJobRepository;
-import com.nagalge.domain.document.service.DraftAiClient.DraftAnswer;
 import com.nagalge.domain.document.service.DraftJobWorker.DraftRun;
 import lombok.RequiredArgsConstructor;
-import org.springframework.jdbc.core.simple.JdbcClient;
 import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Transactional;
 
 import java.util.HashMap;
 import java.util.HashSet;
 import java.util.List;
+import java.util.Map;
 
+/** JOB-06 초안작성작업의 결과 저장. AI 응답을 확인하고 작업본을 만든다 */
 @Service
 @RequiredArgsConstructor
 public class DraftResultService {
-    private final DraftJobRepository jobs;
-    private final FollowupJobRepository followupJobs;
-    private final JdbcClient jdbc;
 
+    private static final String RESULT_STALE = "DRAFT_RESULT_STALE";
+    private static final String RESPONSE_INVALID = "IAPI_004_RESPONSE_INVALID";
+
+    private final DraftJobRepository draftJobRepository;
+    private final DraftItemRepository draftItemRepository;
+    private final FollowupJobRepository followupJobRepository;
+
+    /** 문항별 초안을 저장하고 작업을 성공으로 마친다. 중간에 실패하면 전부 취소된다 */
     @Transactional
     public void save(DraftRun run) {
-        var job = run.job();
-        List<Long> questions = currentQuestions(job);
-        var answers = new HashMap<Long, DraftAnswer>();
-        if (run.response().answers() == null) throw invalidResponse();
-        for (DraftAnswer answer : run.response().answers()) {
-            if (answer == null || answers.putIfAbsent(id(answer.questionId()), answer) != null) {
+        ClaimedDraftJob job = run.job();
+        // 건을 먼저 잠가야 문항을 확인하고 저장하는 사이에 건 상태가 바뀌지 않는다
+        if (!draftItemRepository.lockDrafting(job.companyId(), job.handoverId())) throw staleResult();
+
+        List<Long> questionIds = findUnchangedQuestionIds(job);
+        Map<Long, DraftAnswer> answers = toAnswersByQuestion(run.response());
+        if (!answers.keySet().equals(new HashSet<>(questionIds))) throw invalidResponse();
+
+        for (Long questionId : questionIds) {
+            saveAnswer(job, questionId, answers.get(questionId));
+        }
+        if (!draftJobRepository.markSucceeded(job.id(), job.leaseToken())) throw staleResult();
+
+        // 초안과 함께 저장되거나 함께 취소된다. 빈 필수 항목이 있는지는 보완질문작업을 실행할 때 확인한다
+        followupJobRepository.enqueueForEmptyItems(job.companyId(), job.handoverId(), job.roundKey());
+    }
+
+    // 작업을 등록한 뒤로 문항이 바뀌었으면 AI가 쓴 초안을 쓸 수 없다
+    private List<Long> findUnchangedQuestionIds(ClaimedDraftJob job) {
+        List<Long> requestedIds = draftJobRepository.findRequestedQuestionIds(job).stream()
+                .map(this::parseId)
+                .toList();
+        List<Long> currentIds = draftItemRepository.findQuestionIds(job.companyId(), job.handoverId());
+
+        boolean unchanged = !currentIds.isEmpty()
+                && currentIds.size() == requestedIds.size()
+                && new HashSet<>(currentIds).equals(new HashSet<>(requestedIds));
+        if (!unchanged) throw staleResult();
+
+        return currentIds;
+    }
+
+    private Map<Long, DraftAnswer> toAnswersByQuestion(WrittenDraft response) {
+        if (response.answers() == null) throw invalidResponse();
+
+        Map<Long, DraftAnswer> answers = new HashMap<>();
+        for (DraftAnswer answer : response.answers()) {
+            // 같은 문항의 답이 두 개면 어느 쪽이 맞는지 알 수 없다
+            if (answer == null || answers.putIfAbsent(parseId(answer.questionId()), answer) != null) {
                 throw invalidResponse();
             }
         }
-        if (!answers.keySet().equals(new HashSet<>(questions))) throw invalidResponse();
 
-        for (long questionId : questions) {
-            saveAnswer(job, questionId, answers.get(questionId));
-        }
-        if (!jobs.markSucceeded(job.id(), job.leaseToken())) throw staleResult();
-
-        // 초안과 함께 저장되거나 함께 취소된다. 빈 필수 항목이 있는지는 보완질문작업을 실행할 때 확인한다.
-        followupJobs.enqueueForEmptyItems(job.companyId(), job.handoverId(), job.roundKey());
-    }
-
-    private List<Long> currentQuestions(ClaimedDraftJob job) {
-        var handover = jdbc.sql("""
-                        select h.id from handovers h
-                        where h.company_id = :companyId and h.id = :handoverId and h.status = 'drafting'
-                        for update
-                        """)
-                .param("companyId", job.companyId())
-                .param("handoverId", job.handoverId())
-                .query(Long.class)
-                .optional();
-        if (handover.isEmpty()) throw staleResult();
-
-        var snapshotQuestions = jdbc.sql("""
-                        select question->>'questionId' from jobs j
-                        cross join lateral jsonb_array_elements(j.payload->'questions') as question
-                        where j.id = :jobId and j.company_id = :companyId and j.handover_id = :handoverId
-                          and j.round_key = :roundKey and j.kind = 'draft' and j.status = 'running'
-                          and j.lease_token = :leaseToken and j.lease_expires_at > clock_timestamp()
-                          and not exists (select 1 from jobs newer where newer.handover_id = j.handover_id
-                                          and newer.kind = 'draft' and newer.id > j.id)
-                          and not exists (select 1 from work_items w where w.handover_id = j.handover_id)
-                        """)
-                .param("jobId", job.id())
-                .param("companyId", job.companyId())
-                .param("handoverId", job.handoverId())
-                .param("roundKey", job.roundKey())
-                .param("leaseToken", job.leaseToken())
-                .query(String.class)
-                .list();
-        var current = jdbc.sql("""
-                        select id from handover_questions
-                        where company_id = :companyId and handover_id = :handoverId
-                        order by section_order, question_order
-                        """)
-                .param("companyId", job.companyId())
-                .param("handoverId", job.handoverId())
-                .query(Long.class)
-                .list();
-        if (current.isEmpty() || current.size() != snapshotQuestions.size()
-                || !new HashSet<>(current).equals(new HashSet<>(snapshotQuestions.stream().map(this::id).toList()))) {
-            throw staleResult();
-        }
-        return current;
+        return answers;
     }
 
     private void saveAnswer(ClaimedDraftJob job, long questionId, DraftAnswer answer) {
         String content = answer.content() == null || answer.content().isBlank() ? "" : answer.content();
-        var sources = answer.sourceChunkIds();
-        if (sources == null || content.isEmpty() != sources.isEmpty()) throw invalidResponse();
+        List<String> sourceChunkIds = answer.sourceChunkIds();
+        // 글이 있으면 출처도 있어야 하고, 글이 없으면 출처도 없어야 한다
+        if (sourceChunkIds == null || content.isEmpty() != sourceChunkIds.isEmpty()) throw invalidResponse();
 
-        long itemId = jdbc.sql("""
-                        insert into work_items (company_id, handover_id, question_id, draft_content, content, source_type)
-                        values (:companyId, :handoverId, :questionId, :content, :content, :sourceType)
-                        returning id
-                        """)
-                .param("companyId", job.companyId())
-                .param("handoverId", job.handoverId())
-                .param("questionId", questionId)
-                .param("content", content)
-                .param("sourceType", content.isEmpty() ? null : "material")
-                .query(Long.class)
-                .single();
+        String sourceType = content.isEmpty() ? null : WorkItem.MATERIAL;
+        long itemId = draftItemRepository.createItem(
+                job.companyId(), job.handoverId(), questionId, content, sourceType);
 
-        for (long chunkId : sources.stream().map(this::id).distinct().toList()) {
-            int inserted = jdbc.sql("""
-                            insert into work_item_sources (company_id, handover_id, work_item_id, chunk_id, target)
-                            select c.company_id, c.handover_id, :itemId, c.id, 'content'
-                            from chunks c
-                            join handover_materials m on m.handover_id = c.handover_id and m.id = c.material_id
-                            where c.company_id = :companyId and c.handover_id = :handoverId
-                              and c.id = :chunkId and m.status = 'succeeded'
-                            """)
-                    .param("itemId", itemId)
-                    .param("companyId", job.companyId())
-                    .param("handoverId", job.handoverId())
-                    .param("chunkId", chunkId)
-                    .update();
-            if (inserted != 1) throw staleResult();
+        for (Long chunkId : sourceChunkIds.stream().map(this::parseId).distinct().toList()) {
+            if (!draftItemRepository.createSource(job.companyId(), job.handoverId(), itemId, chunkId)) {
+                throw staleResult();
+            }
         }
     }
 
-    private long id(String value) {
+    // AI가 준 번호가 "007"이나 "-1"처럼 우리가 보낸 모양이 아니면 받지 않는다
+    private long parseId(String value) {
         try {
             long parsed = Long.parseLong(value);
             if (parsed > 0 && Long.toString(parsed).equals(value)) return parsed;
-        } catch (NumberFormatException ex) {
+        } catch (NumberFormatException e) {
             throw invalidResponse();
         }
         throw invalidResponse();
     }
 
     private RejectedDraftResult staleResult() {
-        return new RejectedDraftResult("DRAFT_RESULT_STALE");
+        return new RejectedDraftResult(RESULT_STALE);
     }
 
     private RejectedDraftResult invalidResponse() {
-        return new RejectedDraftResult("IAPI_004_RESPONSE_INVALID");
+        return new RejectedDraftResult(RESPONSE_INVALID);
     }
 
+    // 저장을 모두 취소하면서 jobs.error_code에 남길 코드를 스케줄러에 넘긴다. 화면에 나가는 오류가 아니다
     static class RejectedDraftResult extends RuntimeException {
         RejectedDraftResult(String errorCode) {
             super(errorCode);

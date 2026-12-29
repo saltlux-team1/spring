@@ -10,6 +10,7 @@ import java.time.Instant;
 import java.util.List;
 import java.util.Optional;
 
+/** 작업본 항목 (work_items)과 그 출처 (work_item_sources) */
 @Repository
 public interface WorkItemRepository extends JpaRepository<WorkItem, Long> {
     // 건의 작업본 항목 전부
