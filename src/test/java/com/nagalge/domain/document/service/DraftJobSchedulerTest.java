@@ -2,7 +2,7 @@ package com.nagalge.domain.document.service;
 
 import com.nagalge.domain.document.repository.DraftJobRepository;
 import com.nagalge.domain.document.repository.DraftJobRepository.ClaimedDraftJob;
-import com.nagalge.domain.document.service.DraftAiClient.DraftResponse;
+import com.nagalge.domain.document.dto.DraftAiDto.WrittenDraft;
 import com.nagalge.domain.document.service.DraftJobWorker.DraftRun;
 import com.nagalge.domain.document.service.DraftResultService.RejectedDraftResult;
 import org.junit.jupiter.api.AfterEach;
@@ -29,7 +29,7 @@ class DraftJobSchedulerTest {
     private final DraftJobRepository jobs = mock(DraftJobRepository.class);
     private final DraftRun run = new DraftRun(
             new ClaimedDraftJob(9, 17, 42, UUID.randomUUID(), 1, UUID.randomUUID()),
-            new DraftResponse("verification", List.of(), List.of(), List.of()));
+            new WrittenDraft("verification", List.of(), List.of(), List.of()));
     private final DraftJobScheduler scheduler = scheduler(Duration.ofSeconds(60));
 
     @AfterEach

@@ -9,33 +9,41 @@ import io.swagger.v3.oas.annotations.tags.Tag;
 import jakarta.validation.Valid;
 import lombok.RequiredArgsConstructor;
 import org.springframework.security.core.annotation.AuthenticationPrincipal;
-import org.springframework.web.bind.annotation.*;
+import org.springframework.web.bind.annotation.GetMapping;
+import org.springframework.web.bind.annotation.PathVariable;
+import org.springframework.web.bind.annotation.PutMapping;
+import org.springframework.web.bind.annotation.RequestBody;
+import org.springframework.web.bind.annotation.RequestMapping;
+import org.springframework.web.bind.annotation.RestController;
 
+/** API-029 작업본 보기, API-030 작업본 항목 고치기 */
 @RestController
 @RequestMapping("/api/v1/handovers")
 @Tag(name = "작업본")
 @RequiredArgsConstructor
 public class WorkDocumentController {
 
-    private final WorkDocumentService service;
+    private final WorkDocumentService workDocumentService;
 
-    // API-029 작업본 보기
+    /** API-029 작업본 보기 (WORK-001) */
     @GetMapping("/{handoverId}/work-document")
     @Operation(operationId = "getWorkDocument", summary = "작업본 보기")
     public WorkDocument get(
-            @AuthenticationPrincipal String token,   // 로그인 토큰
-            @PathVariable String handoverId) {
-        return service.get(token, handoverId);
+            @AuthenticationPrincipal String token,
+            @PathVariable String handoverId
+    ) {
+        return workDocumentService.get(token, handoverId);
     }
 
-    // API-030 작업본 항목 고치기·더 쓰기
+    /** API-030 작업본 항목 고치기·더 쓰기 (WORK-002) */
     @PutMapping("/{handoverId}/work-items/{workItemId}")
     @Operation(operationId = "updateWorkItem", summary = "작업본 항목 고치기·더 쓰기")
     public UpdatedItem update(
             @AuthenticationPrincipal String token,
             @PathVariable String handoverId,
             @PathVariable String workItemId,
-            @RequestBody @Valid UpdateItem body) {
-        return service.update(token, handoverId, workItemId, body);
+            @RequestBody @Valid UpdateItem body
+    ) {
+        return workDocumentService.update(token, handoverId, workItemId, body);
     }
 }
