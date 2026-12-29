@@ -1,0 +1,143 @@
+package com.nagalge.domain.latestitem.repository;
+
+import lombok.RequiredArgsConstructor;
+import org.springframework.jdbc.core.simple.JdbcClient;
+import org.springframework.stereotype.Repository;
+
+import java.time.LocalDate;
+import java.time.OffsetDateTime;
+import java.util.List;
+
+/** 최신본 확정 목록 (TBL-012 latest_items, TBL-013 latest_candidates) */
+@Repository
+@RequiredArgsConstructor
+public class LatestItemRepository {
+    public static final String WAITING = "waiting";         // 확정 대기
+    public static final String CONFIRMED = "confirmed";     // 확정
+    public static final String RECONFIRM = "reconfirm";     // 다시 확정 필요
+
+    private final JdbcClient jdbcClient;
+
+    public record LatestItem(
+            long id,
+            String label,
+            String subject,
+            String status
+    ) {}
+
+    public record Candidate(
+            long chunkId,
+            String value,
+            LocalDate decidedOn,    // 날짜를 확인할 수 없으면 null
+            boolean proposed,       // 서버가 최신으로 추천한 값
+            boolean confirmed       // 사람이 확정한 값
+    ) {}
+
+    // 화면에 보여 줄 후보와 출처. 원문 내용은 읽지 않는다
+    public record CandidateDetail(
+            long id,
+            long itemId,
+            String value,
+            LocalDate decidedOn,        // 날짜를 확인할 수 없으면 null
+            String fileName,
+            String location,
+            OffsetDateTime fileDatedAt, // 파일 날짜를 모르면 null
+            boolean proposed,
+            boolean confirmed
+    ) {}
+
+    public List<LatestItem> findItems(long companyId, long handoverId) {
+        return jdbcClient.sql("""
+                        select id, label, subject, status from latest_items
+                        where company_id = :companyId and handover_id = :handoverId
+                        order by id
+                        """)
+                .param("companyId", companyId)
+                .param("handoverId", handoverId)
+                .query(LatestItem.class)
+                .list();
+    }
+
+    public List<Candidate> findCandidates(long itemId) {
+        return jdbcClient.sql("""
+                        select chunk_id, value_text as value, decided_on, is_proposed as proposed,
+                               is_confirmed as confirmed
+                        from latest_candidates where latest_item_id = :itemId
+                        order by id
+                        """)
+                .param("itemId", itemId)
+                .query(Candidate.class)
+                .list();
+    }
+
+    // 건의 후보를 한 번에 읽는다. 항목마다 따로 읽으면 항목 수만큼 조회가 늘어난다
+    public List<CandidateDetail> findCandidateDetails(long companyId, long handoverId) {
+        return jdbcClient.sql("""
+                        select c.id, c.latest_item_id as item_id, c.value_text as value, c.decided_on,
+                               m.file_name, k.location, m.file_dated_at,
+                               c.is_proposed as proposed, c.is_confirmed as confirmed
+                        from latest_candidates c
+                        join chunks k on k.handover_id = c.handover_id and k.id = c.chunk_id
+                        join handover_materials m on m.handover_id = k.handover_id and m.id = k.material_id
+                        where c.company_id = :companyId and c.handover_id = :handoverId
+                        order by c.id
+                        """)
+                .param("companyId", companyId)
+                .param("handoverId", handoverId)
+                .query(CandidateDetail.class)
+                .list();
+    }
+
+    public long insertItem(long companyId, long handoverId, String label, String subject) {
+        return jdbcClient.sql("""
+                        insert into latest_items (company_id, handover_id, label, subject, status)
+                        values (:companyId, :handoverId, :label, :subject, :status)
+                        returning id
+                        """)
+                .param("companyId", companyId)
+                .param("handoverId", handoverId)
+                .param("label", label)
+                .param("subject", subject)
+                .param("status", WAITING)
+                .query(Long.class)
+                .single();
+    }
+
+    public void insertCandidate(long companyId, long handoverId, long itemId, Candidate candidate) {
+        jdbcClient.sql("""
+                        insert into latest_candidates (company_id, handover_id, latest_item_id, chunk_id, value_text,
+                            decided_on, is_proposed)
+                        values (:companyId, :handoverId, :itemId, :chunkId, :value, :decidedOn, :proposed)
+                        """)
+                .param("companyId", companyId)
+                .param("handoverId", handoverId)
+                .param("itemId", itemId)
+                .param("chunkId", candidate.chunkId())
+                .param("value", candidate.value())
+                .param("decidedOn", candidate.decidedOn())
+                .param("proposed", candidate.proposed())
+                .update();
+    }
+
+    public void requireReconfirm(long itemId) {
+        jdbcClient.sql("""
+                        update latest_items set status = :status, confirmed_at = null, confirmed_by = null
+                        where id = :itemId
+                        """)
+                .param("status", RECONFIRM)
+                .param("itemId", itemId)
+                .update();
+    }
+
+    public void deleteItem(long itemId) {
+        jdbcClient.sql("delete from latest_items where id = :itemId")
+                .param("itemId", itemId)
+                .update();
+    }
+
+    public void deleteCandidates(long itemId) {
+        jdbcClient.sql("delete from latest_candidates where latest_item_id = :itemId")
+                .param("itemId", itemId)
+                .update();
+    }
+}

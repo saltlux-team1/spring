@@ -1,0 +1,30 @@
+package com.nagalge.domain.latestitem.controller;
+
+import com.nagalge.domain.latestitem.dto.LatestItemDto;
+import com.nagalge.domain.latestitem.service.LatestItemService;
+import io.swagger.v3.oas.annotations.Operation;
+import io.swagger.v3.oas.annotations.tags.Tag;
+import lombok.RequiredArgsConstructor;
+import org.springframework.security.core.annotation.AuthenticationPrincipal;
+import org.springframework.web.bind.annotation.GetMapping;
+import org.springframework.web.bind.annotation.PathVariable;
+import org.springframework.web.bind.annotation.RequestMapping;
+import org.springframework.web.bind.annotation.RestController;
+
+/** 최신본 확정 (API-027) */
+@RequiredArgsConstructor
+@RestController
+@RequestMapping("/api/v1/handovers/{handoverId}/latest-items")
+@Tag(name = "최신본")
+public class LatestItemController {
+    private final LatestItemService latestItemService;
+
+    /** API-027 최신본 확정 목록 */
+    @GetMapping
+    @Operation(operationId = "listLatestItems", summary = "최신본 확정 목록")
+    public LatestItemDto.LatestItemList list(
+            @AuthenticationPrincipal String token,
+            @PathVariable String handoverId) {
+        return latestItemService.list(token, handoverId);
+    }
+}

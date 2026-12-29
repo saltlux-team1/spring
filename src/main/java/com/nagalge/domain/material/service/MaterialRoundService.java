@@ -7,6 +7,7 @@ import com.nagalge.domain.knowledge.dto.GraphExtractionRequest;
 import com.nagalge.domain.knowledge.dto.GraphExtractionResponse;
 import com.nagalge.domain.knowledge.service.GraphPersistenceService.MaterialSource;
 import com.nagalge.domain.knowledge.service.GraphPersistenceService;
+import com.nagalge.domain.latestitem.repository.LatestPickJobRepository;
 import com.nagalge.domain.material.entity.HandoverMaterial;
 import com.nagalge.domain.material.exception.MaterialProcessException;
 import com.nagalge.domain.material.exception.StoppedException;
@@ -33,6 +34,7 @@ public class MaterialRoundService {
     private final HandoverRepository handoverRepository;
     private final HandoverMaterialRepository handoverMaterialRepository;
     private final MaterialJobRepository materialJobRepository;
+    private final LatestPickJobRepository latestPickJobRepository;
     private final ChunkRepository chunkRepository;
     private final AiCallRepository aiCallRepository;
     private final GraphPersistenceService graphPersistenceService;
@@ -115,10 +117,11 @@ public class MaterialRoundService {
     }
 
     // 회차의 일이 모두 끝났으면 건의 처리 상태를 바꾼다. 그래프 작업(JOB-03)도 끝날 때 부른다.
-    // 최신본 고르기(JOB-04) 등록은 여기서 하지 않는다
+    // 처리 완료로 바뀌었으면 같은 트랜잭션에서 최신본 고르기(JOB-04)를 등록한다
     public void settle(long companyId, long handoverId) {
         handoverRepository.lockHandover(handoverId);
-        materialJobRepository.settle(companyId, handoverId);
+        boolean completed = materialJobRepository.settle(companyId, handoverId);
+        if (completed) latestPickJobRepository.enqueue(companyId, handoverId);
     }
 
     // 건을 먼저 잠근 뒤 작업을 확인한다. 건 종료와 같은 순서라 서로 기다리지 않는다 (DEC-API-06)

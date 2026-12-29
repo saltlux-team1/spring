@@ -64,6 +64,7 @@ public enum ErrorCode {
 
     // 지식
     MATERIAL_PROCESSING(HttpStatus.CONFLICT, "자료를 처리하고 있어요. 처리가 끝난 뒤 다시 해 주세요."),
+    MATERIAL_FAILED(HttpStatus.CONFLICT, "자료 처리에 실패했어요. 실패한 파일을 확인해 주세요."),
     NOTHING_TO_PROCESS(HttpStatus.CONFLICT, "새로 처리할 자료가 없어요."),
     DRIVE_AUTH_REQUIRED(HttpStatus.UNPROCESSABLE_CONTENT, "Google Drive에 다시 연결해 주세요."),
     UNSELECTED_ITEMS(HttpStatus.UNPROCESSABLE_CONTENT, "고르지 않은 값이 있어요. 표시한 항목을 골라 주세요."),
