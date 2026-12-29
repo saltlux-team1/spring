@@ -5,6 +5,7 @@ import com.nagalge.domain.account.entity.Member;
 
 import java.util.List;
 
+/** 계정 쪽에서 인수인계 건의 역할과 참여를 물어보는 창구. 구현은 HandoverService다 */
 public interface CaseAccess {
     List<CaseRole> roles(Member member);
 

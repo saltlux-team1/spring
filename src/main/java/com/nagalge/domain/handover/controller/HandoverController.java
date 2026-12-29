@@ -41,9 +41,9 @@ public class HandoverController {
     /** API-015 인수인계 건 목록 */
     @GetMapping
     @Operation(operationId = "listHandovers", summary = "내 건 목록과 진행 상태")
-    public Map<String, List<Summary>> list(
+    public Handovers list(
             @AuthenticationPrincipal String memberId) {
-        return Map.of("items", handoverService.list(memberId));
+        return new Handovers(handoverService.list(memberId));
     }
 
     /** API-016 건 화면 */
@@ -58,7 +58,7 @@ public class HandoverController {
     /** API-017 직접 작성 전환 */
     @PostMapping("/{handoverId}/direct-write")
     @Operation(operationId = "switchToDirectWrite", summary = "상급자 직접 작성으로 전환")
-    public Map<String, Object> switchToDirectWrite(
+    public ChangedHandover switchToDirectWrite(
             @AuthenticationPrincipal String memberId,
             @PathVariable String handoverId,
             @RequestHeader("Idempotency-Key") UUID key) {
@@ -68,7 +68,7 @@ public class HandoverController {
     /** API-018 종료 선언 */
     @PostMapping("/{handoverId}/close-declaration")
     @Operation(operationId = "declareClose", summary = "승인된 건 종료 선언")
-    public Map<String, Object> declareClose(
+    public ChangedHandover declareClose(
             @AuthenticationPrincipal String memberId,
             @PathVariable String handoverId,
             @RequestHeader("Idempotency-Key") UUID key) {

@@ -103,7 +103,8 @@ public class NotificationService {
                         ? null
                         : invitationRepository.findById(Long.valueOf(n.invitationId)).orElse(null);
         if (invitation == null) return null;
-        return mail.withContent(invitation.company.name() + "\n/invitations/" + inviteTokens.token(invitation));
+        return mail.withContent(
+                invitation.company.name() + "\n/invitations/" + inviteTokens.token(invitation));
     }
 
     @Scheduled(fixedDelayString = "${nagalge.delivery.interval:5000}", initialDelayString = "${nagalge.delivery.interval:5000}")
