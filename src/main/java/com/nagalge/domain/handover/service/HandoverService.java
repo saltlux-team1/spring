@@ -241,6 +241,8 @@ public class HandoverService implements CaseAccess {
                     } else {
                         var now = sessions.now();
                         if (h.approved == null) throw new BusinessException(NOT_APPROVED);
+                        // 평가 전용 건은 종료할 수 없다
+                        if (h.evaluation()) throw new BusinessException(FORBIDDEN);
                         if (!h.declaration(now).canDeclare())
                             throw new BusinessException(CLOSE_WINDOW_PASSED);
                         h.declared = now;
@@ -268,8 +270,11 @@ public class HandoverService implements CaseAccess {
                 audit.record(owner, owner.company.id(), "self_approved", id, "handover", id);
             h.status = status;
             h.approved = sessions.now();
-            h.due = h.approved.plusMonths(1);
-            schedule(h);
+            // 평가 전용 건은 계속 쓰므로 종료일과 삭제 예고가 없다 (handovers_evaluation_no_close)
+            if (!h.evaluation()) {
+                h.due = h.approved.plusMonths(1);
+                schedule(h);
+            }
             notifyCase(h, "published", id);
         } else throw new BusinessException(ALREADY_CHANGED);
     }
