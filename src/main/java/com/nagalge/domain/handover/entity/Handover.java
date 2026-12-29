@@ -52,6 +52,8 @@ public class Handover {
     @Column(name = "first_approved_at") public OffsetDateTime approved;
     @Column(name = "close_due_at") public OffsetDateTime due;
     @Column(name = "close_declared_at") public OffsetDateTime declared;
+    // 평가 전용 건. 평가를 시작할 때 SQL로 만들고 바꿀 수 없다 (handovers_guard)
+    @Column(name = "is_evaluation", insertable = false, updatable = false) private boolean evaluation;
 
     public Handover(Member owner, FormVersion formVersion, UUID requestKey, Create body, OffsetDateTime now) {
         this.company = owner.company;
@@ -141,8 +143,13 @@ public class Handover {
         return new Summary(id(), status, role, opened, approved, due);
     }
 
+    public boolean evaluation() {
+        return evaluation;
+    }
+
+    // 승인 전이거나, 종료일이 없는 평가 전용 건이면 null
     public Declaration declaration(OffsetDateTime now) {
-        if (approved == null) return null;
+        if (approved == null || evaluation) return null;
         return new Declaration(
                 declared == null && !now.plusDays(7).isAfter(due),
                 approved.withOffsetSameInstant(java.time.ZoneOffset.ofHours(9)).plusMonths(1),
