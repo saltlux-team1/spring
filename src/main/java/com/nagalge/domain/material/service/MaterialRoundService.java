@@ -24,7 +24,6 @@ import java.time.Duration;
 import java.time.OffsetDateTime;
 import java.util.List;
 import java.util.Map;
-import java.util.UUID;
 
 /** JOB-02 자료 처리의 단계와 결과를 저장한다. 저장할 때마다 이 작업을 아직 맡고 있는지 확인한다 */
 @Service
@@ -98,7 +97,7 @@ public class MaterialRoundService {
         if (datedAt != null) {
             handoverMaterialRepository.updateFileDatedAt(job.materialId(), datedAt);
         }
-        settle(job.companyId(), job.handoverId(), job.roundKey());
+        settle(job.companyId(), job.handoverId());
     }
 
     public void retryLater(MaterialJob job, Duration delay) {
@@ -112,14 +111,14 @@ public class MaterialRoundService {
         materialJobRepository.fail(job, failureCode);
         handoverMaterialRepository.updateStatus(job.materialId(), HandoverMaterial.FAILED, failureCode);
         chunkRepository.deleteByMaterialId(job.materialId());
-        settle(job.companyId(), job.handoverId(), job.roundKey());
+        settle(job.companyId(), job.handoverId());
     }
 
     // 회차의 일이 모두 끝났으면 건의 처리 상태를 바꾼다. 그래프 작업(JOB-03)도 끝날 때 부른다.
     // 최신본 고르기(JOB-04) 등록은 여기서 하지 않는다
-    public void settle(long companyId, long handoverId, UUID roundKey) {
+    public void settle(long companyId, long handoverId) {
         handoverRepository.lockHandover(handoverId);
-        materialJobRepository.settle(companyId, handoverId, roundKey);
+        materialJobRepository.settle(companyId, handoverId);
     }
 
     // 건을 먼저 잠근 뒤 작업을 확인한다. 건 종료와 같은 순서라 서로 기다리지 않는다 (DEC-API-06)
