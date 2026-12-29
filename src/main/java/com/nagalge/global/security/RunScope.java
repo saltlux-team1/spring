@@ -13,6 +13,7 @@ public record RunScope(
 ) {
     public static final String FIND_EVIDENCE = "find_evidence";
     public static final String FIND_APPROVED_EVIDENCE = "find_approved_evidence";
+    public static final String DELETE_TRACES = "delete_traces";
 
     /** 작업, 회사, 건, 실행 번호가 모두 같아야 허용한다 */
     public boolean allows(String action, String companyId, String handoverId, String runId) {

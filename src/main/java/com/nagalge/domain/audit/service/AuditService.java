@@ -67,11 +67,6 @@ public class AuditService {
         }
     }
 
-    @Scheduled(fixedDelay = 3600000)
-    public void purge() {
-        logs.expire(sessions.now());
-    }
-
     public Page read(
             String token,
             String company,
@@ -83,7 +78,6 @@ public class AuditService {
         sessions.current(token).require("super_admin");
         if (from != null && to != null && from.isAfter(to))
             throw new BusinessException(INVALID_PERIOD);
-        purge();
         var rows = logs.before(cursor, company, action, from, to, PageRequest.of(0, limit + 1))
                 .stream().map(AuditEntry::view).toList();
         return rows.size() > limit
