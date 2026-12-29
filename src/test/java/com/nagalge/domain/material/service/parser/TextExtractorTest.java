@@ -1,6 +1,7 @@
-package com.nagalge.domain.material.service;
+package com.nagalge.domain.material.service.parser;
 
-import com.nagalge.domain.material.service.ExtractedText.Segment;
+import com.nagalge.domain.material.exception.MaterialProcessException;
+import com.nagalge.domain.material.service.parser.ExtractedText.Segment;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.io.TempDir;
 import tools.jackson.databind.json.JsonMapper;
