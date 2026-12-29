@@ -3,6 +3,7 @@ package com.nagalge.domain.latestitem.service;
 import com.nagalge.domain.account.entity.Member;
 import com.nagalge.domain.account.service.Sessions;
 import com.nagalge.domain.handover.entity.Handover;
+import com.nagalge.domain.handover.entity.HandoverAccess;
 import com.nagalge.domain.handover.repository.HandoverRepository;
 import com.nagalge.domain.latestitem.dto.LatestItemDto;
 import com.nagalge.domain.latestitem.repository.LatestItemRepository;
@@ -29,14 +30,6 @@ import static com.nagalge.global.exception.ErrorCode.*;
 @RequiredArgsConstructor
 public class LatestItemService {
     private static final ZoneOffset KST = ZoneOffset.ofHours(9);
-    private static final String SUPERVISOR = "supervisor";
-    private static final String PREDECESSOR = "predecessor";
-    private static final String ACTIVE_PREDECESSOR = "active_predecessor";
-    // 건의 상태와 자료 처리 상태 (handovers.status, material_status)
-    private static final String DRAFTING = "drafting";
-    private static final String STATUS_APPROVAL_PENDING = "approval_pending";
-    private static final String MATERIAL_STATUS_COMPLETED = "completed";
-    private static final String MATERIAL_STATUS_FAILED = "failed";
 
     private final Sessions sessions;
     private final HandoverRepository handoverRepository;
@@ -51,7 +44,7 @@ public class LatestItemService {
         Member member = sessions.currentForRead(token);
         long id = Sessions.parseId(handoverId);
         Handover handover = findWritable(id, member);
-        if (!handover.status.equals(DRAFTING)) throw new BusinessException(FORBIDDEN);
+        if (!handover.status.equals(Handover.DRAFTING)) throw new BusinessException(FORBIDDEN);
         long companyId = Long.parseLong(handover.company.id());
         checkMaterialCompleted(handover);
         checkPicked(companyId, id);
@@ -99,27 +92,27 @@ public class LatestItemService {
         Handover handover = handoverRepository.findById(handoverId)
                 .orElseThrow(() -> new BusinessException(NOT_FOUND));
         String role = handover.role(member);
-        if (!handover.active(sessions.now()) || role == null) throw new BusinessException(NOT_FOUND);
+        if (!handover.isActive(sessions.now()) || role == null) throw new BusinessException(NOT_FOUND);
 
-        boolean writable = handover.direct()
-                ? role.equals(SUPERVISOR)
-                : role.equals(PREDECESSOR) || role.equals(ACTIVE_PREDECESSOR);
+        boolean writable = handover.isDirect()
+                ? role.equals(Member.SUPERVISOR)
+                : role.equals(HandoverAccess.PREDECESSOR) || role.equals(HandoverAccess.ACTIVE_PREDECESSOR);
         if (!writable) throw new BusinessException(FORBIDDEN);
 
         return handover;
     }
 
     private void checkConfirmable(Handover handover) {
-        if (handover.status.equals(STATUS_APPROVAL_PENDING)) throw new BusinessException(APPROVAL_PENDING);
-        if (!handover.status.equals(DRAFTING)) throw new BusinessException(HANDOVER_NOT_DRAFTING);
+        if (handover.status.equals(Handover.APPROVAL_PENDING)) throw new BusinessException(APPROVAL_PENDING);
+        if (!handover.status.equals(Handover.DRAFTING)) throw new BusinessException(HANDOVER_NOT_DRAFTING);
 
         checkMaterialCompleted(handover);
         checkPicked(Long.parseLong(handover.company.id()), Long.parseLong(handover.id()));
     }
 
     private static void checkMaterialCompleted(Handover handover) {
-        if (handover.materialStatus.equals(MATERIAL_STATUS_FAILED)) throw new BusinessException(MATERIAL_FAILED);
-        if (!handover.materialStatus.equals(MATERIAL_STATUS_COMPLETED)) {
+        if (handover.materialStatus.equals(Handover.MATERIAL_FAILED)) throw new BusinessException(MATERIAL_FAILED);
+        if (!handover.materialStatus.equals(Handover.MATERIAL_COMPLETED)) {
             throw new BusinessException(MATERIAL_PROCESSING);
         }
     }

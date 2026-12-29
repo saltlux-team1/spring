@@ -74,7 +74,7 @@ class DueCloseIntegrationTest {
 
     // 한 번만 종료되고 종료 사유가 삭제 작업·접근 권한에 똑같이 남았는지
     private void assertClosedOnce(String id, String reason) {
-        assertTrue(repository.find(id).closed());
+        assertTrue(repository.find(id).isClosed());
         assertEquals(List.of("waiting/" + reason), jdbc.queryForList("""
                 select status || '/' || (payload ->> 'closeReason') from jobs where handover_id = ? and kind = 'close'
                 """, String.class, Long.valueOf(id)));

@@ -41,5 +41,5 @@ public class RequestReplay {
 
     public String fingerprint() { return requestHash; }
     public String response() { return responseRef; }
-    public boolean active(OffsetDateTime now) { return now.isBefore(expiresAt); }
+    public boolean isActive(OffsetDateTime now) { return now.isBefore(expiresAt); }
 }

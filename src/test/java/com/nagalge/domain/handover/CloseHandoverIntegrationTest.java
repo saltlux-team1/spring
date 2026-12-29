@@ -134,7 +134,7 @@ class CloseHandoverIntegrationTest {
         send(get(BASE + "/invitations/" + successorLink), null, null, null).andExpect(status().isNotFound());
         close(id, cookie, UUID.randomUUID()).andExpect(status().isNotFound());
 
-        assertTrue(repository.find(id).closed());
+        assertTrue(repository.find(id).isClosed());
         assertEquals(0, count("select count(*) from handover_access where handover_id = ? and ended_at is null", key));
         assertEquals(2, count(
                 "select count(*) from handover_access where handover_id = ? and end_reason = 'before_approval'", key));

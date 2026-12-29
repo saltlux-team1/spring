@@ -15,8 +15,16 @@ import org.hibernate.annotations.DynamicUpdate;
 @DynamicUpdate
 @Table(name = "handovers")
 public class Handover {
-    /** 종료가 확정돼 삭제를 기다리는 상태 (JOB-09) */
-    public static final String CLOSED = "closed";
+    // 건의 상태 (status)
+    public static final String DRAFTING = "drafting";
+    public static final String APPROVAL_PENDING = "approval_pending";
+    public static final String APPROVED = "approved";
+    public static final String CLOSED = "closed";    // 종료가 확정돼 삭제를 기다린다 (JOB-09)
+    // 자료의 상태 (material_status)
+    public static final String MATERIAL_COLLECTING = "collecting";
+    public static final String MATERIAL_PROCESSING = "processing";
+    public static final String MATERIAL_COMPLETED = "completed";
+    public static final String MATERIAL_FAILED = "failed";
 
     @Id @GeneratedValue(strategy = GenerationType.IDENTITY)
     private Long id;
@@ -46,8 +54,8 @@ public class Handover {
     @OrderBy("id")
     private List<Invitation> invitations = new ArrayList<>();
 
-    public String status = "drafting";
-    public String materialStatus = "collecting";
+    public String status = DRAFTING;
+    public String materialStatus = MATERIAL_COLLECTING;
     @Column(name = "direct_write_at") private OffsetDateTime directWriteAt;
     @Column(name = "first_approved_at") public OffsetDateTime approved;
     @Column(name = "close_due_at") public OffsetDateTime due;
@@ -68,12 +76,12 @@ public class Handover {
             int order = counts.merge(question.sectionName(), 1, Integer::sum);
             questions.add(new HandoverQuestion(this, section, order, question));
         }
-        access.add(new HandoverAccess(this, owner, "supervisor", null));
+        access.add(new HandoverAccess(this, owner, Member.SUPERVISOR, null));
     }
 
     public Member owner() {
         return access.stream()
-                .filter(memberAccess -> memberAccess.role.equals("supervisor"))
+                .filter(memberAccess -> memberAccess.role.equals(Member.SUPERVISOR))
                 .map(memberAccess -> memberAccess.member)
                 .findFirst()
                 .orElseThrow();
@@ -81,7 +89,7 @@ public class Handover {
 
     private Invitation invitation(boolean successor) {
         return invitations.stream()
-                .filter(invitation -> invitation.role.equals("successor") == successor)
+                .filter(invitation -> invitation.role.equals(HandoverAccess.SUCCESSOR) == successor)
                 .findFirst()
                 .orElse(null);
     }
@@ -101,7 +109,7 @@ public class Handover {
         invitations.clear();
     }
 
-    public boolean direct() {
+    public boolean isDirect() {
         return directWriteAt != null;
     }
 
@@ -109,12 +117,12 @@ public class Handover {
         directWriteAt = now;
     }
 
-    public boolean active(OffsetDateTime now) {
-        return !closed() && (due == null || now.isBefore(due));
+    public boolean isActive(OffsetDateTime now) {
+        return !isClosed() && (due == null || now.isBefore(due));
     }
 
     // 종료가 확정돼 삭제를 기다리는 건 (JOB-09)
-    public boolean closed() {
+    public boolean isClosed() {
         return status.equals(CLOSED);
     }
 
@@ -126,12 +134,12 @@ public class Handover {
 
     // 끝나지 않은 접근 권한
     public List<HandoverAccess> current() {
-        return access.stream().filter(HandoverAccess::active).toList();
+        return access.stream().filter(HandoverAccess::isActive).toList();
     }
 
     public String role(Member member) {
-        if (member.ended() || member.company == null || !company.id().equals(member.company.id())) return null;
-        if (member.equals(owner()) && !member.has("supervisor")) return null;
+        if (member.isEnded() || member.company == null || !company.id().equals(member.company.id())) return null;
+        if (member.equals(owner()) && !member.has(Member.SUPERVISOR)) return null;
         return current().stream()
                 .filter(memberAccess -> memberAccess.member.equals(member))
                 .map(memberAccess -> memberAccess.role)
@@ -143,7 +151,7 @@ public class Handover {
         return new Summary(id(), status, role, opened, approved, due);
     }
 
-    public boolean evaluation() {
+    public boolean isEvaluation() {
         return evaluation;
     }
 

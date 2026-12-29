@@ -53,7 +53,7 @@ public class AuditService {
 
     public void record(Member actor, String company, String action, String handover, String type,
                        String target, UUID key) {
-        if (actor != null && !actor.has("super_admin") && !actor.company.id().equals(company)) {
+        if (actor != null && !actor.has(Member.SUPER_ADMIN) && !actor.company.id().equals(company)) {
             throw new BusinessException(FORBIDDEN);
         }
         try {
@@ -82,7 +82,7 @@ public class AuditService {
             String action,
             long cursor,
             int limit) {
-        sessions.current(memberId).require("super_admin");
+        sessions.current(memberId).checkRole(Member.SUPER_ADMIN);
         if (from != null && to != null && from.isAfter(to)) {
             throw new BusinessException(INVALID_PERIOD);
         }

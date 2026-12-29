@@ -12,6 +12,11 @@ import jakarta.persistence.*;
 @Entity
 @Table(name = "members")
 public class Member {
+    // 회원 역할
+    public static final String SUPER_ADMIN = "super_admin";
+    public static final String COMPANY_ADMIN = "company_admin";
+    public static final String SUPERVISOR = "supervisor";    // 건에서도 같은 이름을 쓴다 (handover_access.role)
+
     @Id @GeneratedValue(strategy = GenerationType.IDENTITY)
     private Long id;
 
@@ -65,20 +70,20 @@ public class Member {
     }
 
     public boolean has(String role) {
-        return !ended() && menus().contains(role);
+        return !isEnded() && menus().contains(role);
     }
 
-    public void require(String role) {
+    public void checkRole(String role) {
         if (!has(role)) throw new BusinessException(FORBIDDEN);
     }
 
     public boolean grant(String role) {
-        if (ended()) throw new BusinessException(INVITATION_UNUSABLE);
+        if (isEnded()) throw new BusinessException(INVITATION_UNUSABLE);
         if (menus().contains(role)) return false;
         switch (role) {
-            case "super_admin" -> throw new IllegalArgumentException("슈퍼어드민은 회사 없이 만든다");
-            case "company_admin" -> companyAdmin = true;
-            case "supervisor" -> supervisor = true;
+            case SUPER_ADMIN -> throw new IllegalArgumentException("슈퍼어드민은 회사 없이 만든다");
+            case COMPANY_ADMIN -> companyAdmin = true;
+            case SUPERVISOR -> supervisor = true;
             default -> throw new IllegalArgumentException(role);
         }
         return true;
@@ -92,7 +97,7 @@ public class Member {
     @Override
     public int hashCode() { return Member.class.hashCode(); }
 
-    public boolean ended() {
+    public boolean isEnded() {
         return endedAt != null;
     }
 
@@ -104,9 +109,9 @@ public class Member {
 
     public List<String> menus() {
         var roles = new ArrayList<String>();
-        if (superAdmin) roles.add("super_admin");
-        if (companyAdmin) roles.add("company_admin");
-        if (supervisor) roles.add("supervisor");
+        if (superAdmin) roles.add(SUPER_ADMIN);
+        if (companyAdmin) roles.add(COMPANY_ADMIN);
+        if (supervisor) roles.add(SUPERVISOR);
         return List.copyOf(roles);
     }
 }

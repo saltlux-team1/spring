@@ -20,6 +20,7 @@ import com.nagalge.domain.document.repository.WorkDocumentQueryRepository.Questi
 import com.nagalge.domain.document.repository.WorkItemRepository;
 import com.nagalge.domain.document.repository.WorkItemRepository.CitedSourceRow;
 import com.nagalge.domain.handover.entity.Handover;
+import com.nagalge.domain.handover.entity.HandoverAccess;
 import com.nagalge.domain.handover.repository.HandoverRepository;
 import com.nagalge.domain.handover.service.HandoverService;
 import com.nagalge.global.exception.BusinessException;
@@ -48,11 +49,8 @@ import static java.util.stream.Collectors.toMap;
 @RequiredArgsConstructor
 public class ApprovalRequestService {
 
-    private static final String SUPERVISOR = "supervisor";
-    private static final Set<String> WRITER_ROLES = Set.of("predecessor", "active_predecessor");
-    private static final String DRAFTING = "drafting";
-    private static final String PENDING = "approval_pending";
-    private static final String PROCESSING = "processing";
+    private static final Set<String> WRITER_ROLES =
+            Set.of(HandoverAccess.PREDECESSOR, HandoverAccess.ACTIVE_PREDECESSOR);
     private static final String MATERIAL_VALUE = "material_value";
     private static final ZoneOffset KST = ZoneOffset.ofHours(9);
 
@@ -86,11 +84,15 @@ public class ApprovalRequestService {
 
     private Requested createRequest(Member member, Handover handover) {
         // 이미 요청 중이면 요청본과 알림을 새로 만들지 않는다
-        if (PENDING.equals(handover.status)) return toRequested(handover, findPending(handover), "already_done");
+        if (Handover.APPROVAL_PENDING.equals(handover.status)) {
+            return toRequested(handover, findPending(handover), "already_done");
+        }
 
-        if (!DRAFTING.equals(handover.status)) throw new BusinessException(HANDOVER_NOT_DRAFTING);
+        if (!Handover.DRAFTING.equals(handover.status)) throw new BusinessException(HANDOVER_NOT_DRAFTING);
         // 처리 중에는 초안이 없을 수 있어서 초안이 없다는 안내보다 먼저 알린다
-        if (PROCESSING.equals(handover.materialStatus)) throw new BusinessException(MATERIAL_PROCESSING);
+        if (Handover.MATERIAL_PROCESSING.equals(handover.materialStatus)) {
+            throw new BusinessException(MATERIAL_PROCESSING);
+        }
 
         ApprovalContent content = copyWorkDocument(Long.parseLong(handover.id()));
 
@@ -102,7 +104,7 @@ public class ApprovalRequestService {
                 sessions.now());
 
         // 건 상태 변경과 C 알림. review는 C만 부를 수 있어서 위에서 작성자를 확인하고 이 건의 C를 넘긴다
-        handoverService.review(handover.owner(), handover.id(), PENDING);
+        handoverService.review(handover.owner(), handover.id(), Handover.APPROVAL_PENDING);
 
         return toRequested(handover, findPending(handover), null);
     }
@@ -111,13 +113,13 @@ public class ApprovalRequestService {
     // 건이 없거나 볼 수 없으면 404, 볼 수 있지만 지금 쓰는 사람이 아니면 403
     private Handover findWritable(String handoverId, Member member) {
         Handover handover = handoverRepository.find(handoverId);
-        if (handover == null || !handover.active(sessions.now())) throw new BusinessException(NOT_FOUND);
+        if (handover == null || !handover.isActive(sessions.now())) throw new BusinessException(NOT_FOUND);
 
         String role = handover.role(member);
         if (role == null) throw new BusinessException(NOT_FOUND);
 
         // 직접 작성 전환 전에는 A/A', 전환 뒤에는 C가 쓴다
-        boolean writer = handover.direct() ? SUPERVISOR.equals(role) : WRITER_ROLES.contains(role);
+        boolean writer = handover.isDirect() ? Member.SUPERVISOR.equals(role) : WRITER_ROLES.contains(role);
         if (!writer) throw new BusinessException(FORBIDDEN);
 
         return handover;

@@ -6,6 +6,7 @@ import static com.nagalge.global.exception.ErrorCode.*;
 import com.nagalge.domain.account.entity.Member;
 import com.nagalge.domain.account.service.Sessions;
 import com.nagalge.domain.handover.entity.Handover;
+import com.nagalge.domain.handover.entity.HandoverAccess;
 import com.nagalge.domain.handover.repository.HandoverRepository;
 import com.nagalge.domain.material.dto.MaterialDto;
 import com.nagalge.domain.material.entity.HandoverMaterial;
@@ -44,19 +45,6 @@ public class MaterialService {
 
     private static final String ACCEPTED = "accepted";
     private static final String REJECTED = "rejected";
-
-    // 역할 (handover_access.role)
-    private static final String SUPERVISOR = "supervisor";
-    private static final String PREDECESSOR = "predecessor";
-    private static final String ACTIVE_PREDECESSOR = "active_predecessor";
-
-    // 건의 상태와 자료 처리 상태 (handovers.status, material_status)
-    private static final String DRAFTING = "drafting";
-    private static final String STATUS_APPROVAL_PENDING = "approval_pending";
-    private static final String COLLECTING = "collecting";
-    private static final String PROCESSING = "processing";
-    private static final String COMPLETED = "completed";
-    private static final String MATERIAL_FAILED = "failed";
 
     private final Sessions sessions;
     private final HandoverRepository handoverRepository;
@@ -141,7 +129,9 @@ public class MaterialService {
                 () -> {
                     checkDrafting(handover);
                     // 처리 중에 지우면 이미 접수한 회차가 끝나지 못한다
-                    if (handover.materialStatus.equals(PROCESSING)) throw new BusinessException(MATERIAL_PROCESSING);
+                    if (handover.materialStatus.equals(Handover.MATERIAL_PROCESSING)) {
+                        throw new BusinessException(MATERIAL_PROCESSING);
+                    }
 
                     return materialDeleteService.delete(handover, member, targetId, key);
                 }
@@ -215,10 +205,10 @@ public class MaterialService {
 
         // 처리가 끝난 건에 새 파일이 들어오면 다시 수집 중. 처리 중이면 다음 [수집 끝내기]를 기다린다
         boolean hasAccepted = results.stream().anyMatch(result -> result.outcome().equals(ACCEPTED));
-        boolean finished = handover.materialStatus.equals(COMPLETED)
-                || handover.materialStatus.equals(MATERIAL_FAILED);
+        boolean finished = handover.materialStatus.equals(Handover.MATERIAL_COMPLETED)
+                || handover.materialStatus.equals(Handover.MATERIAL_FAILED);
         if (hasAccepted && finished) {
-            handover.materialStatus = COLLECTING;
+            handover.materialStatus = Handover.MATERIAL_COLLECTING;
         }
         handoverMaterialRepository.flush();
 
@@ -293,9 +283,10 @@ public class MaterialService {
         checkDrafting(handover);
         long companyId = Long.parseLong(handover.company.id());
         long handoverId = Long.parseLong(handover.id());
-        if (handover.materialStatus.equals(PROCESSING)) {
+        if (handover.materialStatus.equals(Handover.MATERIAL_PROCESSING)) {
             return new MaterialDto.FinishCollectionResponse(
-                    PROCESSING, handoverMaterialRepository.countLatestRoundMaterials(companyId, handoverId));
+                    Handover.MATERIAL_PROCESSING,
+                    handoverMaterialRepository.countLatestRoundMaterials(companyId, handoverId));
         }
 
         UUID round = UUID.randomUUID();
@@ -304,9 +295,9 @@ public class MaterialService {
         // 상태를 처리 중으로 바꾸는 것과 한 트랜잭션이라, 다시 접수만 되고 건이 실패로 남는 일이 없다
         boolean hasRequeued = materialJobRepository.requeueFailedGraphBuilds(companyId, handoverId) > 0;
         if (queuedCount == 0 && !hasCleanup && !hasRequeued) throw new BusinessException(NOTHING_TO_PROCESS);
-        handover.materialStatus = PROCESSING;
+        handover.materialStatus = Handover.MATERIAL_PROCESSING;
 
-        return new MaterialDto.FinishCollectionResponse(PROCESSING, queuedCount);
+        return new MaterialDto.FinishCollectionResponse(Handover.MATERIAL_PROCESSING, queuedCount);
     }
 
     private MaterialDto.RetryResponse requeueFailed(Handover handover, long materialId) {
@@ -317,16 +308,16 @@ public class MaterialService {
                 .orElseThrow(() -> new BusinessException(NOT_FOUND));
         // 두 사람이 눌러도 한 번만 다시 처리한다
         if (materialJobRepository.isRetrying(companyId, handoverId, materialId)) {
-            return new MaterialDto.RetryResponse(PROCESSING);
+            return new MaterialDto.RetryResponse(Handover.MATERIAL_PROCESSING);
         }
 
         boolean requeued = material.getStatus().equals(HandoverMaterial.FAILED)
                 && materialJobRepository.requeueFailed(companyId, handoverId, materialId);
         if (!requeued) throw new BusinessException(NOT_RETRYABLE);
         handoverMaterialRepository.updateStatus(materialId, HandoverMaterial.PENDING, null);
-        handover.materialStatus = PROCESSING;
+        handover.materialStatus = Handover.MATERIAL_PROCESSING;
 
-        return new MaterialDto.RetryResponse(PROCESSING);
+        return new MaterialDto.RetryResponse(Handover.MATERIAL_PROCESSING);
     }
 
     // ---- 권한과 상태 ----
@@ -335,7 +326,7 @@ public class MaterialService {
     private Handover findParticipating(long handoverId, Member member) {
         Handover handover = handoverRepository.findById(handoverId)
                 .orElseThrow(() -> new BusinessException(NOT_FOUND));
-        boolean participating = handover.active(sessions.now()) && handover.role(member) != null;
+        boolean participating = handover.isActive(sessions.now()) && handover.role(member) != null;
         if (!participating) throw new BusinessException(NOT_FOUND);
 
         return handover;
@@ -345,7 +336,7 @@ public class MaterialService {
     private Handover findWritable(long handoverId, Member member) {
         Handover handover = findParticipating(handoverId, member);
         String role = handover.role(member);
-        boolean writable = handover.direct() ? role.equals(SUPERVISOR) : isPredecessor(role);
+        boolean writable = handover.isDirect() ? role.equals(Member.SUPERVISOR) : isPredecessor(role);
         if (!writable) throw new BusinessException(FORBIDDEN);
 
         return handover;
@@ -354,17 +345,17 @@ public class MaterialService {
     // C는 전환 전에도 할 수 있다. B는 건은 볼 수 있어도 자료는 볼 수 없다
     private static void checkSupervisorOrPredecessor(Handover handover, Member member) {
         String role = handover.role(member);
-        if (!role.equals(SUPERVISOR) && !isPredecessor(role)) throw new BusinessException(FORBIDDEN);
+        if (!role.equals(Member.SUPERVISOR) && !isPredecessor(role)) throw new BusinessException(FORBIDDEN);
     }
 
     // A(퇴사하는 전임자) 또는 A'(재직 중 전임자)
     private static boolean isPredecessor(String role) {
-        return role.equals(PREDECESSOR) || role.equals(ACTIVE_PREDECESSOR);
+        return role.equals(HandoverAccess.PREDECESSOR) || role.equals(HandoverAccess.ACTIVE_PREDECESSOR);
     }
 
     private static void checkDrafting(Handover handover) {
-        if (handover.status.equals(STATUS_APPROVAL_PENDING)) throw new BusinessException(APPROVAL_PENDING);
-        if (!handover.status.equals(DRAFTING)) throw new BusinessException(HANDOVER_NOT_DRAFTING);
+        if (handover.status.equals(Handover.APPROVAL_PENDING)) throw new BusinessException(APPROVAL_PENDING);
+        if (!handover.status.equals(Handover.DRAFTING)) throw new BusinessException(HANDOVER_NOT_DRAFTING);
     }
 
     // ---- 입력 오류 ----

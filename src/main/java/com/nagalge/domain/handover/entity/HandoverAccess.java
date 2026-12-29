@@ -11,6 +11,11 @@ import jakarta.persistence.*;
 @Entity
 @Table(name = "handover_access")
 public class HandoverAccess {
+    // 건에서 맡은 역할. 상급자는 Member.SUPERVISOR를 쓴다
+    public static final String PREDECESSOR = "predecessor";                  // 퇴사하는 작성자
+    public static final String ACTIVE_PREDECESSOR = "active_predecessor";    // 계속 다니는 작성자
+    public static final String SUCCESSOR = "successor";                      // 후임자
+
     @Id @GeneratedValue(strategy = GenerationType.IDENTITY)
     private Long id;
     @Convert(converter = IdConverter.class) private String companyId;
@@ -32,7 +37,7 @@ public class HandoverAccess {
         this.invitationId = invitationId;
     }
 
-    public boolean active() {
+    public boolean isActive() {
         return endedAt == null;
     }
 
@@ -43,6 +48,6 @@ public class HandoverAccess {
 
     // 건에서 작성자(A, A')는 한 자리를 같이 쓴다 (handover_access_one_role)
     public static String seat(String role) {
-        return role.equals("predecessor") || role.equals("active_predecessor") ? "writer" : role;
+        return role.equals(PREDECESSOR) || role.equals(ACTIVE_PREDECESSOR) ? "writer" : role;
     }
 }
