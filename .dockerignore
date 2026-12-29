@@ -1,0 +1,9 @@
+.git
+.github
+.idea
+.vscode
+.gradle
+build
+out
+**/.env
+**/.env.*

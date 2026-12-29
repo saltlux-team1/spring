@@ -36,8 +36,8 @@ public class AiServerHttp {
     private final ObjectMapper json;
 
     public AiServerHttp(
-            @Value("${nagalge.ai.base-url:http://localhost:8000}") String baseUrl,
-            @Value("${nagalge.ai.service-token:}") String token,
+            @Value("${nagalge.ai.base-url}") String baseUrl,
+            @Value("${nagalge.internal.backend-service-token}") String token,
             @Value("${nagalge.ai.connect-timeout-ms:3000}") int connectTimeoutMs,
             @Value("${nagalge.ai.read-timeout-ms:60000}") int readTimeoutMs,
             ObjectMapper json) {
@@ -51,7 +51,7 @@ public class AiServerHttp {
 
     public <T> T post(String path, Call call, Object body, Class<T> type) {
         if (token == null || token.isBlank()) {
-            throw new EvalAiException("SERVICE_UNAUTHORIZED", true, false, "nagalge.ai.service-token 없음");
+            throw new EvalAiException("SERVICE_UNAUTHORIZED", true, false, "nagalge.internal.backend-service-token 없음");
         }
         T result;
         try {

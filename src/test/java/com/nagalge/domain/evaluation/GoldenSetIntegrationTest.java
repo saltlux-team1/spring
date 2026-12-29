@@ -137,6 +137,22 @@ class GoldenSetIntegrationTest {
                 .andExpect(jsonPath("$.errors[0].field").value("file"));
     }
 
+    @Test
+    @DisplayName("5MB를 넘는 파일은 422로 막고 기존 세트를 그대로 둔다")
+    void rejectsTooLargeFile() throws Exception {
+        upload(root, UUID.randomUUID(), set("한도")).andExpect(status().isCreated());
+        // 내용은 올바르고 크기만 넘게, JSON 뒤를 공백으로 채운다
+        byte[] tooLarge = Arrays.copyOf(json.writeValueAsBytes(set("큰")), 5 * 1024 * 1024 + 1);
+        Arrays.fill(tooLarge, json.writeValueAsBytes(set("큰")).length, tooLarge.length, (byte) ' ');
+        var file = new MockMultipartFile("file", "golden.json", "application/json", tooLarge);
+
+        mvc.perform(multipart(URL).file(file).cookie(root).header("Idempotency-Key", UUID.randomUUID()))
+                .andExpect(status().is(422))
+                .andExpect(jsonPath("$.businessCode").value("VALIDATION_FAILED"));
+
+        assertThat(stored()).hasSize(400).allMatch(question -> question.endsWith(" 한도"));
+    }
+
     private ResultActions list(Cookie session, String purpose) throws Exception {
         var req = get("/api/v1/admin/golden-questions");
         if (session != null) req.cookie(session);

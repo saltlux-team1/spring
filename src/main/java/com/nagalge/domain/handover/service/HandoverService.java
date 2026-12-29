@@ -216,6 +216,7 @@ public class HandoverService implements CaseAccess {
     }
 
     public Map<String, Object> change(String token, String id, UUID key, boolean direct) {
+        lockForChange(token, id);
         Member m = sessions.current(token);
         var h = owned(id, m);
         return sessions.onceMap(
@@ -253,8 +254,10 @@ public class HandoverService implements CaseAccess {
 
     // 승인 서비스에서 같은 건의 상태 변경과 함께 호출한다.
     public void review(Member owner, String id, String status) {
+        cases.lockHandover(Sessions.parseId(id));
         Handover h = owned(id, owner);
         if (h.status.equals("drafting") && status.equals("approval_pending")) {
+            if (h.materialStatus.equals("processing")) throw new BusinessException(MATERIAL_PROCESSING);
             h.status = status;
             if (!h.direct())
                 notifyCase(h, "approval_request", UUID.randomUUID().toString());
@@ -330,13 +333,19 @@ public class HandoverService implements CaseAccess {
     }
 
     public void delete(String token, String id, UUID key) {
+        lockForChange(token, id);
         Member m = sessions.current(token);
-        Sessions.parseId(id);
         if (m.ended()) throw new BusinessException(FORBIDDEN);
         if (audit.wasDeleted(m, id, key)) return;
         Handover h = owned(id, m);
         if (h.approved != null) throw new BusinessException(ALREADY_APPROVED);
         close(h, m, "before_approval", key);
+    }
+
+    // 직접 작성에서 기존 작성자의 회원 행을 수정하므로 건을 회원 행보다 먼저 잠근다.
+    private void lockForChange(String token, String id) {
+        if (token == null) throw new BusinessException(UNAUTHENTICATED);
+        cases.lockHandover(Sessions.parseId(id));
     }
 
     private void close(Handover h, Member actor, String reason, UUID requestKey) {

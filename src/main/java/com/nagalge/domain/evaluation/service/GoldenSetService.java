@@ -25,6 +25,9 @@ import java.util.*;
 @Service
 @Transactional
 public class GoldenSetService {
+    // 골든셋 파일(400문항 JSON) 한도. 자료 올리기와 함께 쓰는 multipart 설정에는 파일별 한도가 없다
+    static final long MAX_FILE_BYTES = 5 * 1024 * 1024;
+
     private final Sessions sessions;
     private final GoldenSetParser parser;
     private final GoldenQuestionRepository questions;
@@ -111,6 +114,7 @@ public class GoldenSetService {
         if (file == null || file.isEmpty()) {
             throw new BusinessException(VALIDATION_FAILED, List.of(new FieldErrorDetail("file", "required")), null);
         }
+        if (file.getSize() > MAX_FILE_BYTES) throw new BusinessException(VALIDATION_FAILED);
         try {
             return file.getBytes();
         } catch (IOException e) {

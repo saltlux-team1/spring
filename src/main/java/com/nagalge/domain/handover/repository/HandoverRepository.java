@@ -11,6 +11,10 @@ public interface HandoverRepository extends JpaRepository<Handover, Long> {
         return findById(Sessions.parseId(id)).orElse(null);
     }
 
+    // 같은 건의 상태 변경을 순서대로 처리하면서 하위 행의 외래 키 참조는 허용한다.
+    @Query(value = "select id from handovers where id = :id for no key update", nativeQuery = true)
+    Long lockHandover(long id);
+
     List<Handover> findByCompanyIdOrderById(Long companyId);
     List<Handover> findByDueLessThanEqual(OffsetDateTime now);
 
