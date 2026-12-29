@@ -130,6 +130,34 @@ public class LatestItemRepository {
                 .update();
     }
 
+    // 확정한 값이 지울 자료에서 나왔으면 다시 확정하게 한다. 자료를 지우기 전에 불러야 확정한 후보를 찾을 수 있다
+    public void requireReconfirmByMaterial(long handoverId, long materialId) {
+        jdbcClient.sql("""
+                        update latest_items i set status = :status, confirmed_at = null, confirmed_by = null
+                        where i.handover_id = :handoverId and exists (
+                            select 1 from latest_candidates c join chunks k on k.id = c.chunk_id
+                            where c.latest_item_id = i.id and c.is_confirmed and k.material_id = :materialId
+                        )
+                        """)
+                .param("status", RECONFIRM)
+                .param("handoverId", handoverId)
+                .param("materialId", materialId)
+                .update();
+    }
+
+    // 확정을 기다리는 항목이 하나라도 있는지
+    public boolean existsUnconfirmed(long handoverId) {
+        return jdbcClient.sql("""
+                        select exists (
+                            select 1 from latest_items where handover_id = :handoverId and status <> :confirmed
+                        )
+                        """)
+                .param("handoverId", handoverId)
+                .param("confirmed", CONFIRMED)
+                .query(Boolean.class)
+                .single();
+    }
+
     // 고른 후보 하나만 확정으로 남긴다. 확정은 항목마다 하나뿐이라(유니크 인덱스) 앞의 확정을 먼저 푼다
     public void confirm(long itemId, long candidateId, long memberId, OffsetDateTime now) {
         jdbcClient.sql("""
@@ -159,6 +187,17 @@ public class LatestItemRepository {
     public void deleteItem(long itemId) {
         jdbcClient.sql("delete from latest_items where id = :itemId")
                 .param("itemId", itemId)
+                .update();
+    }
+
+    // 자료를 지워 고를 값이 하나도 남지 않은 항목을 없앤다
+    public void deleteItemsWithoutCandidates(long handoverId) {
+        jdbcClient.sql("""
+                        delete from latest_items i
+                        where i.handover_id = :handoverId
+                          and not exists (select 1 from latest_candidates c where c.latest_item_id = i.id)
+                        """)
+                .param("handoverId", handoverId)
                 .update();
     }
 

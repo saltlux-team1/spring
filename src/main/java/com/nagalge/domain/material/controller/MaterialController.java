@@ -20,7 +20,7 @@ import java.util.List;
 import java.util.UUID;
 import java.util.regex.Pattern;
 
-/** 자료 (API-020, 021, 024, 025) */
+/** 자료 (API-020, 021, 023, 024, 025) */
 @RequiredArgsConstructor
 @RestController
 @RequestMapping("/api/v1/handovers/{handoverId}")
@@ -50,6 +50,18 @@ public class MaterialController {
             @RequestPart(name = "files", required = false) List<MultipartFile> files,
             @RequestPart(name = "replacesMaterialId", required = false) String replacesMaterialId) {
         return materialService.upload(token, handoverId, parseKey(key), files, replacesMaterialId);
+    }
+
+    /** API-023 자료 삭제 */
+    @DeleteMapping("/materials/{materialId}")
+    @Operation(operationId = "deleteMaterial", summary = "자료 삭제")
+    public MaterialDto.DeleteResponse delete(
+            @AuthenticationPrincipal String token,
+            @PathVariable String handoverId,
+            @PathVariable String materialId,
+            @Parameter(schema = @Schema(type = "string", format = "uuid"))
+            @RequestHeader(IDEMPOTENCY_KEY) String key) {
+        return materialService.delete(token, handoverId, materialId, parseKey(key));
     }
 
     /** API-024 수집 끝내기 */

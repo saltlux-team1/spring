@@ -3,7 +3,7 @@ package com.nagalge.domain.material.dto;
 import java.time.OffsetDateTime;
 import java.util.List;
 
-/** 자료 API(API-020, 021, 024, 025)의 응답 */
+/** 자료 API(API-020, 021, 023, 024, 025)의 응답 */
 public final class MaterialDto {
     public static final long LIMIT_BYTES = 1024L * 1024 * 1024; // 건 합계 1GB
 
@@ -21,6 +21,12 @@ public final class MaterialDto {
             List<UploadResult> results,
             long usedBytes,
             long limitBytes
+    ) {}
+
+    public record DeleteResponse(
+            String materialId,
+            long clearedWorkItemCount,          // 지운 자료만 근거라 비운 작업본 항목 수
+            String materialStatus
     ) {}
 
     public record FinishCollectionResponse(

@@ -78,6 +78,13 @@ public interface HandoverMaterialRepository extends JpaRepository<HandoverMateri
             """, nativeQuery = true)
     int reserve(@Param("id") long id, @Param("bytes") long bytes);
 
+    // 지운 자료의 크기를 합계에서 뺀다. 합계가 어긋나 있어도 0 아래로는 내려가지 않는다
+    @Modifying
+    @Query(value = """
+            update handovers set material_total_bytes = greatest(material_total_bytes - :bytes, 0) where id = :id
+            """, nativeQuery = true)
+    void release(@Param("id") long id, @Param("bytes") long bytes);
+
     @Query(value = "select count(*) " + PENDING_MATERIALS, nativeQuery = true)
     long countPending(@Param("companyId") long companyId, @Param("handoverId") long handoverId);
 
