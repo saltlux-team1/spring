@@ -33,7 +33,13 @@ class DraftAiClientTest {
                 receivedTrace.set(exchange.getRequestHeaders().getFirst("X-Trace-Id"));
                 exchange.getRequestBody().readAllBytes();
                 byte[] body = """
-                        {"conversationId":"run-draft-42-draft-9-1","answers":[],"aiCalls":[],"toolCalls":[]}
+                        {"conversationId":"run-draft-42-draft-9-1","answers":[],"aiCalls":[
+                          {"callRef":"c1","purpose":"draft","model":"model","promptVersion":"draft-1",
+                           "reasoningSetting":"none","sentAt":"2026-12-29T04:00:00Z","inputTokens":1300,
+                           "outputTokens":90,"cacheReadTokens":0,"cacheWriteTokens":0,"costUsd":0.006,
+                           "firstTokenMs":null,"totalMs":3200,"result":"success","stopReason":null,
+                           "traceId":"draft-9-1"}
+                        ]}
                         """.getBytes(StandardCharsets.UTF_8);
                 exchange.getResponseHeaders().set("Content-Type", "application/json");
                 exchange.sendResponseHeaders(200, body.length);
@@ -50,6 +56,9 @@ class DraftAiClientTest {
             var scope = runScopes.verify(receivedToken.get());
 
             assertEquals("draft-9-1", receivedTrace.get());
+            assertEquals("c1", response.aiCalls().getFirst().callRef());
+            assertEquals(1300, response.aiCalls().getFirst().inputTokens());
+            assertEquals(List.of(), response.toolCalls());    // 목록이 빠져도 null이 아니다
             assertNotNull(scope);
             assertEquals("0", scope.documentId());
             assertTrue(scope.allows(RunScope.FIND_EVIDENCE, "17", "42", response.conversationId()));
