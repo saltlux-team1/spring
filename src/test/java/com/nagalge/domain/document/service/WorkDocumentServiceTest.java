@@ -17,6 +17,7 @@ import com.nagalge.domain.document.repository.WorkItemRepository;
 import com.nagalge.domain.document.repository.WorkItemRepository.SourceRow;
 import com.nagalge.domain.handover.entity.Handover;
 import com.nagalge.domain.handover.repository.HandoverRepository;
+import com.nagalge.domain.knowledge.repository.WorkEditGraphJobRepository;
 import com.nagalge.global.exception.BusinessException;
 import com.nagalge.global.exception.ErrorCode;
 import org.junit.jupiter.api.BeforeEach;
@@ -59,6 +60,7 @@ class WorkDocumentServiceTest {
     @Mock WorkDocumentQueryRepository queries;
     @Mock FollowupItemRepository followups;
     @Mock AuditService audit;
+    @Mock WorkEditGraphJobRepository workEditGraphJobRepository;
 
     @InjectMocks WorkDocumentService service;       // 위 가짜들을 넣어서 진짜 서비스를 만듦
 
@@ -358,12 +360,13 @@ class WorkDocumentServiceTest {
         assertThat(saved.getUpdatedAt()).isEqualTo(NOW);
 
         // 건을 회원보다 먼저 잠그고, 저장한 뒤 감사 기록을 남긴다
-        InOrder order = inOrder(handovers, sessions, workItems, followups, audit);
+        InOrder order = inOrder(handovers, sessions, workItems, followups, audit, workEditGraphJobRepository);
         order.verify(handovers).lockHandover(1L);
         order.verify(sessions).current(TOKEN);
         order.verify(workItems).saveAndFlush(saved);
         order.verify(followups).markAnswered(5L, 1L, 10L, 7L, NOW);
         order.verify(audit).record(member, "5", "edited", HANDOVER_ID, "work_item", ITEM_ID);
+        order.verify(workEditGraphJobRepository).enqueue(5L, 1L, 101L, saved.getLockVersion());
         verify(workItems, never()).deleteSources(anyLong(), anyLong());
     }
 
@@ -442,7 +445,7 @@ class WorkDocumentServiceTest {
     private void assertNothingSaved() {
         verify(workItems, never()).saveAndFlush(any());
         verify(workItems, never()).deleteSources(anyLong(), anyLong());
-        verifyNoInteractions(followups, audit);
+        verifyNoInteractions(followups, audit, workEditGraphJobRepository);
     }
 
     // 버전 4로 저장된 항목. edit()이 실제로 돌아야 해서 가짜가 아닌 진짜 엔티티를 쓴다

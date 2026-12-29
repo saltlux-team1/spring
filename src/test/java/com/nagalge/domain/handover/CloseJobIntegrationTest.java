@@ -10,7 +10,7 @@ import com.nagalge.domain.account.service.AccountService;
 import com.nagalge.domain.handover.dto.HandoverDto.*;
 import com.nagalge.domain.handover.repository.*;
 import com.nagalge.domain.handover.service.*;
-import com.nagalge.domain.knowledge.service.MaterialStorage;
+import com.nagalge.domain.material.service.storage.MaterialStorage;
 import com.nagalge.domain.notification.service.MailSender;
 import com.nagalge.global.exception.BusinessException;
 
