@@ -2,6 +2,7 @@ package com.nagalge.domain.material.service.parser;
 
 import com.nagalge.domain.material.exception.MaterialProcessException;
 import com.nagalge.domain.material.service.parser.ExtractedText.Segment;
+import org.junit.jupiter.api.DisplayName;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.io.TempDir;
 import tools.jackson.databind.json.JsonMapper;
@@ -36,6 +37,7 @@ class TextExtractorTest {
     }
 
     @Test
+    @DisplayName("엑셀은 칸 위치를 남기고, 합친 칸의 글은 아래 줄에도 넣는다")
     void readsSheetsWithCellRangesAndMergedCells() throws Exception {
         var result = kordoc("""
                 {"success":true,"fileType":"xlsx","blocks":[
@@ -57,6 +59,7 @@ class TextExtractorTest {
     }
 
     @Test
+    @DisplayName("두 줄로 된 표 제목을 한 줄로 합친다")
     void joinsTwoHeaderRows() throws Exception {
         var result = kordoc("""
             {"success":true,"fileType":"xlsx","blocks":[
@@ -70,6 +73,7 @@ class TextExtractorTest {
     }
 
     @Test
+    @DisplayName("PDF에서 장과 조의 제목을 구분한다")
     void marksHeadings() throws Exception {
         var result = kordoc("""
                 {"success":true,"fileType":"pdf","blocks":[
@@ -80,6 +84,7 @@ class TextExtractorTest {
     }
 
     @Test
+    @DisplayName("PDF는 쪽 번호를 남기고 그림은 뺀다")
     void readsPagesAndSkipsImages() throws Exception {
         var result = kordoc("""
                 {"success":true,"fileType":"pdf","blocks":[{"type":"image","text":"image_001.png","pageNumber":1},
@@ -91,6 +96,7 @@ class TextExtractorTest {
     }
 
     @Test
+    @DisplayName("깨진 파일과 글자 인식을 쓸 수 없는 경우를 다른 코드로 알린다")
     void separatesBrokenFilesFromUnavailableOcr() throws Exception {
         assertEquals("PARSE_FAILED", code(() -> kordoc("{\"success\":false,\"code\":\"ENCRYPTED\"}")));
         assertEquals("PARSE_FAILED", code(() -> kordoc("JSON 아님")));
@@ -104,6 +110,7 @@ class TextExtractorTest {
     }
 
     @Test
+    @DisplayName("변환이 너무 오래 걸리면 멈추고 임시 파일을 지운다")
     void stopsSlowConversionAndCleansTemporaryFiles() throws Exception {
         Path seen = dir.resolve("seen");
         String script = "echo secret > leftover.txt; echo \"$TMPDIR\" > '" + seen + "'; env > '" + dir.resolve("env")
@@ -117,6 +124,7 @@ class TextExtractorTest {
     }
 
     @Test
+    @DisplayName("HTML에서 제목을 구분한다")
     void marksHtmlHeadings() throws Exception {
         Path file = Files.writeString(dir.resolve("a"), "<h1>교정 안내서</h1><p>순서를 지킨다.</p><h2>반환 절차</h2>");
         assertEquals(List.of(true, false, true),
@@ -124,6 +132,7 @@ class TextExtractorTest {
     }
 
     @Test
+    @DisplayName("항목 이름이 왼쪽에 있는 표는 첫 줄을 제목으로 보지 않는다")
     void doesNotRepeatFirstRowWhenNamesAreOnTheLeft() throws Exception {
         Path file = Files.writeString(dir.resolve("a"), """
                 <table><tr><th>보낸 사람</th><td>발신 담당</td></tr><tr><th>받는 사람</th><td>수신 담당</td></tr></table>""");
@@ -133,6 +142,7 @@ class TextExtractorTest {
     }
 
     @Test
+    @DisplayName("HTML의 문단과 표를 순서대로 읽는다")
     void readsHtmlParagraphsAndTables() throws Exception {
         Path file = Files.writeString(dir.resolve("a"), """
                 <html><head><title>정산</title><style>p{}</style><script>alert(1)</script></head><body>
@@ -147,6 +157,7 @@ class TextExtractorTest {
     }
 
     @Test
+    @DisplayName("메일 본문은 한 번만 읽고 첨부 파일은 뺀다")
     void readsMailBodyOnceWithoutAttachments() throws Exception {
         Path file = Files.writeString(dir.resolve("a"), """
                 From: =?UTF-8?B?6rmA7LKg7IiY?= <kim@example.com>
