@@ -1,9 +1,8 @@
 package com.nagalge.domain.material.service;
 
+import com.nagalge.domain.aicall.dto.AiCallDto.AiCall;
+import com.nagalge.domain.aicall.repository.AiCallRepository;
 import com.nagalge.domain.handover.repository.HandoverRepository;
-import com.nagalge.domain.inquiry.dto.BetaAnswerDto;
-import com.nagalge.domain.inquiry.dto.BetaAnswerDto.AiCall;
-import com.nagalge.domain.inquiry.repository.AiCallRepository;
 import com.nagalge.domain.knowledge.dto.GraphExtractionRequest;
 import com.nagalge.domain.knowledge.dto.GraphExtractionResponse;
 import com.nagalge.domain.knowledge.service.GraphPersistenceService.MaterialSource;
@@ -72,7 +71,7 @@ public class MaterialRoundService {
 
     public void saveAiCalls(MaterialJob job, List<AiCall> aiCalls) {
         checkOwned(job);
-        insertAiCalls(job, aiCalls);
+        aiCallRepository.save(job.companyId(), job.handoverId(), null, aiCalls, List.of());
     }
 
     public void saveEmbeddings(MaterialJob job, Map<Long, String> vectors) {
@@ -84,7 +83,7 @@ public class MaterialRoundService {
                           MaterialSource material, List<AiCall> aiCalls) {
         // AI 호출이 끝난 뒤 현재 작업 소유권과 건 상태를 확인하고 그래프를 쓴다
         checkOwned(job);
-        insertAiCalls(job, aiCalls);
+        aiCallRepository.save(job.companyId(), job.handoverId(), null, aiCalls, List.of());
 
         var saved = graphPersistenceService.replaceMaterialDraft(request, response, material);
         if (!saved.rejectedFacts().isEmpty()) throw MaterialProcessException.invalidAiOutput();
@@ -121,12 +120,6 @@ public class MaterialRoundService {
     public void settle(long companyId, long handoverId, UUID roundKey) {
         handoverRepository.lockHandover(handoverId);
         materialJobRepository.settle(companyId, handoverId, roundKey);
-    }
-
-    // 저장 메서드가 베타봇 응답을 받으므로 AI 호출 기록만 채워 넘긴다. 메시지와 도구 호출은 없다
-    private void insertAiCalls(MaterialJob job, List<AiCall> aiCalls) {
-        var response = new BetaAnswerDto.Response(null, null, null, null, null, aiCalls, null);
-        aiCallRepository.save(job.companyId(), job.handoverId(), null, response);
     }
 
     // 건을 먼저 잠근 뒤 작업을 확인한다. 건 종료와 같은 순서라 서로 기다리지 않는다 (DEC-API-06)
