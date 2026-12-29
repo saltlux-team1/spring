@@ -1,4 +1,4 @@
-package com.nagalge.domain.material.entity;
+package com.nagalge.domain.knowledge.entity;
 
 import jakarta.persistence.*;
 import lombok.AccessLevel;
