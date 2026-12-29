@@ -110,6 +110,21 @@ class TextExtractorTest {
     }
 
     @Test
+    @DisplayName("글자 인식 모델이 없거나 받지 못한 그림은 다시 시도할 수 있게 알린다")
+    void reportsMissingOcrModelAsUnavailable() throws Exception {
+        assertEquals("OCR_UNAVAILABLE", code(() -> kordoc("""
+                {"success":false,"fileType":"image","code":"PARSE_ERROR",
+                 "error":"PP-OCRv5 mobile det 모델 받기 실패(huggingface.co 연결 실패 ENOTFOUND)"}
+                """)));
+        assertEquals("OCR_UNAVAILABLE", code(() -> kordoc("""
+                {"success":false,"fileType":"image","code":"PARSE_ERROR","error":"모델 없음 (KORDOC_OFFLINE)"}
+                """)));
+        assertEquals("PARSE_FAILED", code(() -> kordoc("""
+                {"success":false,"fileType":"image","code":"PARSE_ERROR","error":"그림을 열 수 없음"}
+                """)));
+    }
+
+    @Test
     @DisplayName("변환이 너무 오래 걸리면 멈추고 임시 파일을 지운다")
     void stopsSlowConversionAndCleansTemporaryFiles() throws Exception {
         Path seen = dir.resolve("seen");

@@ -56,9 +56,10 @@ public class KordocParser {
         if (!result.path("success").asBoolean(false)) {
             String code = result.path("code").asString("");
             log.warn("kordoc 실패: code={}", code);
-            // 글자 인식 모델이 없어서 못 읽은 그림은 PARSE_ERROR로 온다
+            // 글자 인식 모델이 없거나 받지 못해 못 읽은 그림은 PARSE_ERROR로 온다
+            String error = result.path("error").asString("");
             boolean modelMissing = code.equals("PARSE_ERROR")
-                    && result.path("error").asString("").contains("KORDOC_OFFLINE");
+                    && (error.contains("KORDOC_OFFLINE") || error.contains("모델 받기 실패"));
             if (code.equals("MISSING_DEPENDENCY") || modelMissing) {
                 throw MaterialProcessException.ocrUnavailable();
             }
