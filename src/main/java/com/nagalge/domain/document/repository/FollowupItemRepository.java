@@ -4,6 +4,7 @@ import lombok.RequiredArgsConstructor;
 import org.springframework.jdbc.core.simple.JdbcClient;
 import org.springframework.stereotype.Repository;
 
+import java.time.OffsetDateTime;
 import java.util.List;
 import java.util.Optional;
 
@@ -164,6 +165,22 @@ public class FollowupItemRepository {
                 .param("questionId", item.questionId())
                 .param("question", question)
                 .param("trigger", item.isEmpty() ? "empty_item" : "rejection")
+                .update();
+    }
+
+    /** 작성자가 항목을 직접 채우면 그 문항의 답 대기 질문을 답함으로 바꾼다. 대기 질문이 없으면 아무것도 안 바뀐다. */
+    public void markAnswered(long companyId, long handoverId, long questionId, long memberId, OffsetDateTime now) {
+        jdbc.sql("""
+                        update followup_questions
+                        set status = 'answered', answered_by = :memberId, answered_at = :now
+                        where company_id = :companyId and handover_id = :handoverId
+                          and question_id = :questionId and status = 'waiting'
+                        """)
+                .param("memberId", memberId)
+                .param("now", now)
+                .param("companyId", companyId)
+                .param("handoverId", handoverId)
+                .param("questionId", questionId)
                 .update();
     }
 
