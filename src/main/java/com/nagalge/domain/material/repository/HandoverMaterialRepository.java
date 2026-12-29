@@ -6,9 +6,12 @@ import org.springframework.data.jpa.repository.Modifying;
 import org.springframework.data.jpa.repository.Query;
 import org.springframework.data.repository.query.Param;
 
+import java.time.OffsetDateTime;
 import java.util.List;
+import java.util.Optional;
 import java.util.UUID;
 
+/** 건에 올린 자료 (TBL-010)와 자료 처리 회차 */
 public interface HandoverMaterialRepository extends JpaRepository<HandoverMaterial, Long> {
     // 접수된 자료는 작업자가 추출을 시작하기 전까지 pending 상태일 수 있다.
     String PENDING_MATERIALS = """
@@ -22,15 +25,46 @@ public interface HandoverMaterialRepository extends JpaRepository<HandoverMateri
               )
             """;
 
-    @Query("select coalesce(sum(m.sizeBytes), 0) from HandoverMaterial m where m.handoverId = :handoverId")
-    long sumSizeBytes(@Param("handoverId") Long handoverId);
+    // 그래프 추출까지 성공한 자료만 원본을 지운다. 그래프를 붙이기 전에 처리한 자료의 원본은 남는다
+    String DELETABLE_ORIGINALS = """
+            select m.* from handover_materials m
+            where m.status = 'succeeded' and m.storage_path is not null
+              and exists (
+                  select 1 from jobs j
+                  where j.handover_id = m.handover_id and j.kind = 'material_process' and j.target_id = m.id
+                    and j.status = 'succeeded' and j.payload @> '{"graphExtracted": true}'
+              )
+            """;
 
-    HandoverMaterial findByIdAndHandoverId(Long id, Long handoverId);
+    Optional<HandoverMaterial> findByIdAndHandoverId(Long id, Long handoverId);
 
     // 올린 순서대로
     List<HandoverMaterial> findByHandoverIdOrderById(Long handoverId);
 
     boolean existsByHandoverIdAndFileNameAndContentHash(Long handoverId, String fileName, String contentHash);
+
+    // failureCode: 실패가 아니면 null
+    @Modifying
+    @Query("update HandoverMaterial m set m.status = :status, m.failureCode = :failureCode where m.id = :id")
+    void updateStatus(@Param("id") long id, @Param("status") String status, @Param("failureCode") String failureCode);
+
+    @Modifying
+    @Query("update HandoverMaterial m set m.fileDatedAt = :fileDatedAt where m.id = :id")
+    void updateFileDatedAt(@Param("id") long id, @Param("fileDatedAt") OffsetDateTime fileDatedAt);
+
+    @Query(value = DELETABLE_ORIGINALS + " and m.id = :id", nativeQuery = true)
+    Optional<HandoverMaterial> findDeletableOriginal(@Param("id") long id);
+
+    @Query(value = DELETABLE_ORIGINALS + " order by m.id limit :limit", nativeQuery = true)
+    List<HandoverMaterial> findDeletableOriginals(@Param("limit") int limit);
+
+    // 이미 표시했으면 0
+    @Modifying
+    @Query(value = """
+            update handover_materials set original_deleted_at = now(), storage_path = null
+            where id = :id and storage_path is not null
+            """, nativeQuery = true)
+    int markOriginalDeleted(@Param("id") long id);
 
     // 건 합계는 handovers.material_total_bytes에 둔다
     @Query(value = "select material_total_bytes from handovers where id = :id", nativeQuery = true)
