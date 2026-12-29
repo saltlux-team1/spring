@@ -21,89 +21,90 @@ import java.util.*;
 @Transactional
 public class InvitationService {
     private final Sessions sessions;
-    private final AccountService accounts;
-    private final CompanyRepository companies;
-    private final InvitationRepository invites;
-    private final NotificationService notifications;
-    private final AuditService audit;
-    private final ObjectProvider<CaseAccess> access;
-    private final InviteTokens tokens;
+    private final AccountService accountService;
+    private final CompanyRepository companyRepository;
+    private final InvitationRepository invitationRepository;
+    private final NotificationService notificationService;
+    private final AuditService auditService;
+    private final ObjectProvider<CaseAccess> caseAccessProvider;
+    private final InviteTokens inviteTokens;
 
     public InvitationService(
             Sessions sessions,
-            AccountService accounts,
-            CompanyRepository companies,
-            InvitationRepository invites,
-            NotificationService notifications,
-            AuditService audit,
-            ObjectProvider<CaseAccess> access,
-            InviteTokens tokens) {
-        this.tokens = tokens;
+            AccountService accountService,
+            CompanyRepository companyRepository,
+            InvitationRepository invitationRepository,
+            NotificationService notificationService,
+            AuditService auditService,
+            ObjectProvider<CaseAccess> caseAccessProvider,
+            InviteTokens inviteTokens) {
+        this.inviteTokens = inviteTokens;
         this.sessions = sessions;
-        this.accounts = accounts;
-        this.companies = companies;
-        this.invites = invites;
-        this.notifications = notifications;
-        this.audit = audit;
-        this.access = access;
+        this.accountService = accountService;
+        this.companyRepository = companyRepository;
+        this.invitationRepository = invitationRepository;
+        this.notificationService = notificationService;
+        this.auditService = auditService;
+        this.caseAccessProvider = caseAccessProvider;
     }
 
-    public Me me(Member m) {
-        var roles = access.getObject().roles(m);
+    /** API-002 내 계정과 첫 화면 */
+    public Me getMe(Member member) {
+        var roles = caseAccessProvider.getObject().roles(member);
         String type =
-                m.has("super_admin")
+                member.has("super_admin")
                         ? "admin_home"
-                        : m.has("company_admin")
+                        : member.has("company_admin")
                                 ? "company_home"
-                                : m.has("supervisor") || roles.size() > 1
+                                : member.has("supervisor") || roles.size() > 1
                                         ? "handover_list"
                                         : "no_access";
         String id = null;
-        if (roles.size() == 1 && !m.has("company_admin") && !m.has("supervisor")) {
-            CaseRole r = roles.getFirst();
-            id = r.handoverId();
+        if (roles.size() == 1 && !member.has("company_admin") && !member.has("supervisor")) {
+            CaseRole caseRole = roles.getFirst();
+            id = caseRole.handoverId();
             type =
-                    r.role().equals("successor")
-                            ? (r.status().equals("approved") ? "document" : "waiting")
+                    caseRole.role().equals("successor")
+                            ? (caseRole.status().equals("approved") ? "document" : "waiting")
                             : "writing";
         }
         return new Me(
-                m.id(),
-                m.email,
-                m.has("super_admin"),
-                m.ended() ? null : Company.from(m.company),
-                m.menus(),
+                member.id(),
+                member.email,
+                member.has("super_admin"),
+                member.ended() ? null : Company.from(member.company),
+                member.menus(),
                 roles,
                 new Landing(type, id));
     }
 
     public void checkEmail(String email, Member.Company company) {
-        Member found = accounts.find(email);
+        Member found = accountService.find(email);
         if (found != null && (found.company == null || !company.id().equals(found.company.id())))
             throw new BusinessException(MEMBER_OF_OTHER_COMPANY);
         if (found != null && found.ended()) throw new BusinessException(FORBIDDEN);
     }
 
-    private Invite send(Invitation i) {
-        i.renew(sessions.now());
-        i.seal(tokens.token(i));
-        notifications.enqueue(
-                i.company.id(),
-                "invite/" + i.id() + "/" + i.sent,
+    private Invite send(Invitation invitation) {
+        invitation.renew(sessions.now());
+        invitation.seal(inviteTokens.token(invitation));
+        notificationService.enqueue(
+                invitation.company.id(),
+                "invite/" + invitation.id() + "/" + invitation.sent,
                 "invitation",
-                i.caseId,
-                i.id(),
-                accounts.find(i.email),
-                i.email,
-                i.sent,
+                invitation.caseId,
+                invitation.id(),
+                accountService.find(invitation.email),
+                invitation.email,
+                invitation.sent,
                 null);
-        return i.view(sessions.now());
+        return invitation.view(sessions.now());
     }
 
     public Invite invite(
             Member sender, Member.Company company, String email, String role, String caseId) {
         checkEmail(email, company);
-        var i =
+        var invitation =
                 new Invitation(
                         email.toLowerCase(Locale.ROOT),
                         role,
@@ -111,52 +112,54 @@ public class InvitationService {
                         company,
                         sender,
                         sessions.now());
-        invites.save(i);
-        return send(i);
+        invitationRepository.save(invitation);
+        return send(invitation);
     }
 
-    public Registration register(String token, UUID key, Register req) {
-        Member admin = sessions.current(token);
+    /** API-009 회사 등록과 관리자 초대 */
+    public Registration register(String memberId, UUID key, Register request) {
+        Member admin = sessions.current(memberId);
         admin.require("super_admin");
         return sessions.once(
                 admin,
                 "company",
                 key,
-                req, Registration.class,
+                request, Registration.class,
                 () -> {
-                    var company = companies.save(new Member.Company(req.name(), key));
+                    var company = companyRepository.save(new Member.Company(request.name(), key));
                     return new Registration(
                             Company.from(company),
-                            invite(admin, company, req.adminEmail(), "company_admin", null));
+                            invite(admin, company, request.adminEmail(), "company_admin", null));
                 });
     }
 
-    private void grant(Member m) {
-        if (!m.has("supervisor")) {
-            audit.record(m, m.company.id(), "access_granted", null, "member", m.id());
-            m.grant("supervisor");
+    private void grant(Member member) {
+        if (!member.has("supervisor")) {
+            auditService.record(member, member.company.id(), "access_granted", null, "member", member.id());
+            member.grant("supervisor");
         }
     }
 
-    public Map<String, Object> supervisor(String token, UUID key, Supervisor req) {
-        Member admin = sessions.current(token);
+    /** API-010 상급자 초대·지정 */
+    public Map<String, Object> assignSupervisor(String memberId, UUID key, Supervisor request) {
+        Member admin = sessions.current(memberId);
         admin.require("company_admin");
         return sessions.onceMap(
                 admin,
                 "supervisor",
                 key,
-                req,
+                request,
                 () -> {
-                    if (req.supervisorEmail() != null
-                            && req.selfAsSupervisor() == null
-                            && !req.supervisorEmail().isBlank()) {
-                        if (admin.email.equalsIgnoreCase(req.supervisorEmail()))
+                    if (request.supervisorEmail() != null
+                            && request.selfAsSupervisor() == null
+                            && !request.supervisorEmail().isBlank()) {
+                        if (admin.email.equalsIgnoreCase(request.supervisorEmail()))
                             throw new BusinessException(VALIDATION_FAILED);
                         return Map.of("invitation", invite(admin, admin.company,
-                                req.supervisorEmail(), "supervisor", null));
+                                request.supervisorEmail(), "supervisor", null));
                     }
-                    if (req.supervisorEmail() != null
-                            || !Boolean.TRUE.equals(req.selfAsSupervisor()))
+                    if (request.supervisorEmail() != null
+                            || !Boolean.TRUE.equals(request.selfAsSupervisor()))
                         throw new BusinessException(VALIDATION_FAILED);
                     boolean done = admin.has("supervisor");
                     grant(admin);
@@ -166,99 +169,124 @@ public class InvitationService {
                 });
     }
 
-    private boolean allowed(Invitation i) {
-        Member existing = accounts.find(i.email);
-        return !i.sender.ended()
+    private boolean allowed(Invitation invitation) {
+        Member existing = accountService.find(invitation.email);
+        return !invitation.sender.ended()
                 && (existing == null || !existing.ended())
-                && (i.caseId == null || access.getObject().canJoin(i.caseId, i.role, i.company));
+                && (invitation.caseId == null || caseAccessProvider.getObject()
+                        .canJoin(invitation.caseId, invitation.role, invitation.company));
     }
 
     private Invitation pending(String link, boolean preview) {
-        Invitation i = invites.findByDigest(Invitation.digest(link));
-        if (i != null && !preview && i.state.equals("accepted") && allowed(i))
+        Invitation invitation = invitationRepository.findByDigest(Invitation.digest(link));
+        if (invitation != null && !preview && invitation.state.equals("accepted") && allowed(invitation))
             throw new BusinessException(INVITATION_USED);
-        if (i == null || !i.view(sessions.now()).status().equals("pending") || !allowed(i))
+        if (invitation == null
+                || !invitation.view(sessions.now()).status().equals("pending")
+                || !allowed(invitation))
             throw new BusinessException(INVITATION_UNUSABLE);
-        return i;
+        return invitation;
     }
 
-    public Preview preview(String link) {
-        var i = pending(link, true);
+    /** API-003 초대 링크 열기 */
+    public Preview getInvitation(String link) {
+        var invitation = pending(link, true);
         return new Preview(
-                i.email,
-                i.role,
-                i.company.name(),
-                accounts.find(i.email) != null,
-                i.sent.plusDays(1));
+                invitation.email,
+                invitation.role,
+                invitation.company.name(),
+                accountService.find(invitation.email) != null,
+                invitation.sent.plusDays(1));
     }
 
-    public Member accept(String link, Signup signup, String token) {
-        Member m = signup == null ? sessions.current(token) : null;
-        var i = pending(link, false);
+    /** API-004 초대로 가입, API-005 회원이 초대 수락. 가입이면 memberId가, 수락이면 signup이 null이다 */
+    public Member accept(String link, Signup signup, String memberId) {
+        Member member = signup == null ? sessions.current(memberId) : null;
+        var invitation = pending(link, false);
         if (signup != null) {
             if (!signup.password().equals(signup.passwordConfirm()))
                 throw new BusinessException(PASSWORD_MISMATCH);
-            if (accounts.find(i.email) != null) throw new BusinessException(ACCOUNT_EXISTS);
-            m = accounts.create(i.email, i.company, signup.password());
+            if (accountService.find(invitation.email) != null) throw new BusinessException(ACCOUNT_EXISTS);
+            member = accountService.create(invitation.email, invitation.company, signup.password());
         } else {
-            if (!m.email.equals(i.email))
+            if (!member.email.equals(invitation.email))
                 throw new BusinessException(INVITATION_EMAIL_MISMATCH);
-            checkEmail(m.email, i.company);
+            checkEmail(member.email, invitation.company);
         }
         // 접근 권한 행은 수락한 초대(번호·건·역할·계정)를 가리키므로 초대를 먼저 기록한다
-        i.accept(m, sessions.now());
-        invites.saveAndFlush(i);
-        if (i.caseId != null) access.getObject().join(i.caseId, i.role, m, i.id());
-        else if (i.role.equals("supervisor")) grant(m);
-        else m.grant("company_admin");
-        notifications.revokeInvite(i.id());
-        return m;
+        invitation.accept(member, sessions.now());
+        invitationRepository.saveAndFlush(invitation);
+        if (invitation.caseId != null) {
+            caseAccessProvider.getObject().join(invitation.caseId, invitation.role, member, invitation.id());
+        } else if (invitation.role.equals("supervisor")) {
+            grant(member);
+        } else {
+            member.grant("company_admin");
+        }
+        notificationService.revokeInvite(invitation.id());
+        return member;
     }
 
-    public List<Invite> list(Member m, String id) {
-        return invites.findOpenBySender(Long.parseLong(m.id())).stream()
-                .filter(i -> !m.ended() && (id == null || id.equals(i.caseId)))
-                .map(i -> i.view(sessions.now()))
+    /** API-006 내가 보낸 초대 목록 */
+    public List<Invite> list(Member member, String id) {
+        return invitationRepository.findOpenBySender(Long.parseLong(member.id())).stream()
+                .filter(invitation -> !member.ended() && (id == null || id.equals(invitation.caseId)))
+                .map(invitation -> invitation.view(sessions.now()))
                 .toList();
     }
 
     public void remove(String id) {
-        var rows = invites.findByCaseId(id);
-        rows.forEach(i -> sessions.forgetInvite(i.id()));
-        invites.deleteAll(rows);
+        var rows = invitationRepository.findByCaseId(id);
+        rows.forEach(invitation -> sessions.forgetInvite(invitation.id()));
+        invitationRepository.deleteAll(rows);
     }
 
     public void revokeWriter(String id) {
-        for (var i : invites.findByCaseId(id))
-            if (id.equals(i.caseId) && !i.role.equals("successor") && !i.state.equals("accepted")) {
-                i.state = "cancelled";
-                notifications.revokeInvite(i.id());
+        for (var invitation : invitationRepository.findByCaseId(id))
+            if (id.equals(invitation.caseId)
+                    && !invitation.role.equals("successor")
+                    && !invitation.state.equals("accepted")) {
+                invitation.state = "cancelled";
+                notificationService.revokeInvite(invitation.id());
             }
     }
 
-    public Map<String, Object> change(String token, String id, UUID key) {
-        Member m = sessions.current(token);
-        var i = invites.findById(Sessions.parseId(id)).orElse(null);
-        if (i == null || !i.sender.equals(m) || !allowed(i)) throw new BusinessException(NOT_FOUND);
-        if (key != null)
-            return sessions.onceMap(
-                    m,
-                    "resend/" + id,
-                    key,
-                    null,
-                    () -> {
-                        if (i.state.equals("accepted"))
-                            throw new BusinessException(INVITATION_USED);
-                        if (sessions.now().isBefore(i.sent.plusDays(1)))
-                            throw new BusinessException(RESEND_TOO_SOON);
-                        notifications.revokeInvite(id);
-                        return Map.of("invitation", send(i));
-                    });
-        if (i.state.equals("accepted")) throw new BusinessException(INVITATION_USED);
-        if (i.state.equals("cancelled"))
-            return Map.of("invitation", i.view(sessions.now()), "notice", "already_done");
-        i.state = "cancelled";
-        notifications.revokeInvite(id);
-        return Map.of("invitation", i.view(sessions.now()));
+    /** API-007 초대 취소 */
+    public Map<String, Object> cancel(String memberId, String invitationId) {
+        Member member = sessions.current(memberId);
+        Invitation invitation = findSent(invitationId, member);
+        if (invitation.state.equals("accepted")) throw new BusinessException(INVITATION_USED);
+        if (invitation.state.equals("cancelled"))
+            return Map.of("invitation", invitation.view(sessions.now()), "notice", "already_done");
+        invitation.state = "cancelled";
+        notificationService.revokeInvite(invitationId);
+        return Map.of("invitation", invitation.view(sessions.now()));
+    }
+
+    /** API-008 같은 사람에게 다시 보내기 */
+    public Map<String, Object> resend(String memberId, String invitationId, UUID key) {
+        Member member = sessions.current(memberId);
+        Invitation invitation = findSent(invitationId, member);
+        return sessions.onceMap(
+                member,
+                "resend/" + invitationId,
+                key,
+                null,
+                () -> {
+                    if (invitation.state.equals("accepted"))
+                        throw new BusinessException(INVITATION_USED);
+                    if (sessions.now().isBefore(invitation.sent.plusDays(1)))
+                        throw new BusinessException(RESEND_TOO_SOON);
+                    notificationService.revokeInvite(invitationId);
+                    return Map.of("invitation", send(invitation));
+                });
+    }
+
+    // 자기가 보낸 초대만 찾는다. 남의 초대이거나 더는 쓸 수 없는 초대면 404로 숨긴다
+    private Invitation findSent(String invitationId, Member member) {
+        var invitation = invitationRepository.findById(Sessions.parseId(invitationId)).orElse(null);
+        if (invitation == null || !invitation.sender.equals(member) || !allowed(invitation))
+            throw new BusinessException(NOT_FOUND);
+        return invitation;
     }
 }

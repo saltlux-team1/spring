@@ -16,16 +16,16 @@ import java.util.Locale;
 @Service
 @Transactional
 public class AccountService implements UserDetailsService, ApplicationRunner {
-    private final AccountRepository accounts;
-    private final PasswordEncoder encoder;
+    private final AccountRepository accountRepository;
+    private final PasswordEncoder passwordEncoder;
     private final String adminEmail;
     private final String adminPassword;
 
-    public AccountService(AccountRepository accounts, PasswordEncoder encoder,
+    public AccountService(AccountRepository accountRepository, PasswordEncoder passwordEncoder,
             @Value("${nagalge.admin.email:}") String email,
             @Value("${nagalge.admin.password:}") String password) {
-        this.accounts = accounts;
-        this.encoder = encoder;
+        this.accountRepository = accountRepository;
+        this.passwordEncoder = passwordEncoder;
         this.adminEmail = email;
         this.adminPassword = password;
     }
@@ -37,14 +37,15 @@ public class AccountService implements UserDetailsService, ApplicationRunner {
     }
 
     public Member find(String email) {
-        return accounts.findByEmail(email.toLowerCase(Locale.ROOT));
+        return accountRepository.findByEmail(email.toLowerCase(Locale.ROOT));
     }
 
     public Member create(String email, Member.Company company, String password) {
         if (password.getBytes(java.nio.charset.StandardCharsets.UTF_8).length > 72)
             throw new BusinessException(ErrorCode.VALIDATION_FAILED);
         try {
-            return accounts.save(new Member(email.toLowerCase(Locale.ROOT), company, encoder.encode(password)));
+            return accountRepository.save(
+                    new Member(email.toLowerCase(Locale.ROOT), company, passwordEncoder.encode(password)));
         } catch (org.springframework.dao.DataIntegrityViolationException ex) {
             // 다른 초대 링크로 같은 이메일이 먼저 가입된 경우
             if (ex.getMostSpecificCause() instanceof java.sql.SQLException sql && "23505".equals(sql.getSQLState()))
