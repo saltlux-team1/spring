@@ -25,7 +25,6 @@ import org.springframework.web.multipart.MultipartFile;
 
 import java.io.IOException;
 import java.io.InputStream;
-import java.io.UncheckedIOException;
 import java.security.MessageDigest;
 import java.security.NoSuchAlgorithmException;
 import java.time.OffsetDateTime;
@@ -247,12 +246,7 @@ public class MaterialService {
 
     // 저장은 커밋 전에 하고, 되돌려지면 파일도 지운다
     private String store(Handover handover, MultipartFile file) {
-        String path;
-        try {
-            path = materialStorage.save(handover.company.id(), handover.id(), file.getInputStream());
-        } catch (IOException e) {
-            throw new UncheckedIOException(e);
-        }
+        String path = materialStorage.save(handover.company.id(), handover.id(), file, file.getSize());
         TransactionSynchronizationManager.registerSynchronization(new TransactionSynchronization() {
             @Override
             public void afterCompletion(int status) {

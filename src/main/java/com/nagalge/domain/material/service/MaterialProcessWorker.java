@@ -23,8 +23,6 @@ import org.springframework.beans.factory.annotation.Value;
 import org.springframework.boot.autoconfigure.condition.ConditionalOnProperty;
 import org.springframework.stereotype.Service;
 
-import java.nio.file.Files;
-import java.nio.file.Path;
 import java.time.Duration;
 import java.time.OffsetDateTime;
 import java.util.*;
@@ -125,8 +123,7 @@ public class MaterialProcessWorker {
         HandoverMaterial material = handoverMaterialRepository
                 .findByIdAndHandoverId(job.materialId(), job.handoverId())
                 .orElseThrow(StoppedException::new);
-        ExtractedText extracted = textExtractor.extract(
-                findOriginal(material), material.getFileFormat(), () -> materialRoundService.renew(job));
+        ExtractedText extracted = extractText(job, material);
 
         materialRoundService.updateStatus(job, HandoverMaterial.MASKING);
         List<Segment> masked = mask(extracted.segments());
@@ -140,13 +137,11 @@ public class MaterialProcessWorker {
         originalCleaner.clean(job.materialId());
     }
 
-    private Path findOriginal(HandoverMaterial material) {
-        Path file = material.getStoragePath() == null ? null : materialStorage.file(material.getStoragePath());
-        if (file == null || !Files.isReadable(file)) {
-            throw MaterialProcessException.storageUnavailable();
-        }
+    private ExtractedText extractText(MaterialJob job, HandoverMaterial material) {
+        if (material.getStoragePath() == null) throw MaterialProcessException.storageUnavailable();
 
-        return file;
+        return materialStorage.read(material.getStoragePath(), file -> textExtractor.extract(
+                file, material.getFileFormat(), () -> materialRoundService.renew(job)));
     }
 
     private List<Segment> mask(List<Segment> segments) {
