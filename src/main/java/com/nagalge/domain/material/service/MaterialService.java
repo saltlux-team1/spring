@@ -182,9 +182,9 @@ public class MaterialService {
 
         return sessions.once(
                 member,
-                "material/" + handoverId + "/retry",
+                "material/" + handoverId + "/retry/" + materialId,      // 키는 경로마다 따로 센다
                 key,
-                Map.of("materialId", materialId),
+                null,
                 MaterialDto.RetryResponse.class,
                 () -> requeueFailed(handover, targetId)
         );
