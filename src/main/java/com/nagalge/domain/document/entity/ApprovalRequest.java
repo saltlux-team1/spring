@@ -12,6 +12,10 @@ import java.time.OffsetDateTime;
 @Getter
 @NoArgsConstructor(access = AccessLevel.PROTECTED)
 public class ApprovalRequest {
+
+    public static final String REQUESTED = "requested";     // 승인을 기다리는 중
+    public static final String APPROVED = "approved";
+
     @Id
     @GeneratedValue(strategy = GenerationType.IDENTITY)
     private Long id;
@@ -27,7 +31,7 @@ public class ApprovalRequest {
     private String rejectReason;        // 반려 사유
 
     public void approve(Long memberId, OffsetDateTime now) {
-        this.status = "approved";
+        this.status = APPROVED;
         this.decidedBy = memberId;
         this.decidedAt = now;
     }

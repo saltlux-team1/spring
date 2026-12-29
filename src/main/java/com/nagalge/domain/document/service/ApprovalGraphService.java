@@ -23,46 +23,48 @@ import java.util.UUID;
 
 import static com.nagalge.global.exception.ErrorCode.GRAPH_UPDATE_FAILED;
 
-// 승인 요청본을 승인된 지식 그래프에 반영한다 (KG-003)
+/** API-036 승인 요청본을 승인된 지식 그래프에 반영한다 (KG-003) */
 @Slf4j
 @Service
 @RequiredArgsConstructor
 public class ApprovalGraphService {
 
+    private static final String CONTENT_TARGET = "content";      // 내용의 근거라는 표시
     private static final ZoneOffset KST = ZoneOffset.ofHours(9);
 
-    private final GraphApprovalService graph;
-    private final ObjectMapper json;
+    private final GraphApprovalService graphApprovalService;
+    private final ObjectMapper objectMapper;
 
     // 비공개로 저장한다. publish 전에는 베타봇이 읽지 못한다
     public void prepare(Scope scope, UUID revision, String content) {
         try {
-            graph.prepare(scope, revision, toSnapshot(json.readValue(content, ApprovalContent.class)));
+            ApprovalContent approvalContent = objectMapper.readValue(content, ApprovalContent.class);
+            graphApprovalService.prepare(scope, revision, toSnapshot(approvalContent));
         } catch (RuntimeException e) {
-            throw failed(scope, e);
+            throw toUpdateFailed(scope, e);
         }
     }
 
     // 공개로 바꾼다. 이때부터 베타봇이 읽을 수 있다
     public void publish(Scope scope, UUID revision) {
         try {
-            graph.publish(scope, revision);
+            graphApprovalService.publish(scope, revision);
         } catch (RuntimeException e) {
-            throw failed(scope, e);
+            throw toUpdateFailed(scope, e);
         }
     }
 
     // 공개하지 않은 그래프만 지운다. 못 지워도 승인본과 연결되지 않아 베타봇은 읽지 않는다
     public void discardUnpublished(Scope scope, UUID revision) {
         try {
-            graph.rollbackPending(scope, revision);
+            graphApprovalService.rollbackPending(scope, revision);
         } catch (RuntimeException e) {
             log.warn("공개하지 않은 그래프를 지우지 못했어요: handoverId={}, revision={}", scope.handoverId(), revision, e);
         }
     }
 
     // 원인은 로그에 남기고, 화면에는 503 GRAPH_UPDATE_FAILED로 알린다
-    private static BusinessException failed(Scope scope, RuntimeException e) {
+    private static BusinessException toUpdateFailed(Scope scope, RuntimeException e) {
         log.error("승인 내용을 지식 그래프에 반영하지 못했어요: handoverId={}", scope.handoverId(), e);
 
         return new BusinessException(GRAPH_UPDATE_FAILED);
@@ -91,19 +93,20 @@ public class ApprovalGraphService {
         for (Source source : orEmpty(item.sources())) {
             if (isBlank(source.chunkId())) continue;
 
-            // 내용의 근거. 베타봇이 답할 때 쓰는 출처
-            if (source.target() == null || source.target().equals("content")) {
+            if (source.target() == null || CONTENT_TARGET.equals(source.target())) {
+                // 내용의 근거. 베타봇이 답할 때 쓰는 출처
                 citations.add(toCitation(Target.CONTENT, source));
                 fromMaterial = true;
-            // 자료에 적힌 다른 값의 출처. 비교용이라 베타봇은 쓰지 않는다
             } else if (materialValue != null) {
+                // 자료에 적힌 다른 값의 출처. 비교용이라 베타봇은 쓰지 않는다
                 citations.add(toCitation(Target.MATERIAL_VALUE, source));
             }
         }
 
         // 자료 근거가 없으면 작성자가 쓴 내용이다
-        if (!fromMaterial)
+        if (!fromMaterial) {
             citations.add(new Citation(Target.CONTENT, Kind.AUTHOR, item.questionId(), null, null, null));
+        }
 
         return new Item(item.questionId(), item.text(), item.content(), materialValue, citations);
     }
