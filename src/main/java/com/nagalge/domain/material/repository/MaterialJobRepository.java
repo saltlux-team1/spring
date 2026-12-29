@@ -5,6 +5,7 @@ import org.springframework.jdbc.core.simple.JdbcClient;
 import org.springframework.stereotype.Repository;
 
 import java.time.Duration;
+import java.util.List;
 import java.util.Optional;
 import java.util.UUID;
 
@@ -41,6 +42,12 @@ public class MaterialJobRepository {
             """;
 
     private final JdbcClient jdbcClient;
+
+    // 지운 자료의 정리 작업에 남은 원본 위치
+    public record LeftOriginal(
+            long jobId,
+            String storagePath
+    ) {}
 
     // leaseToken: 이 작업을 맡고 있다는 표시. 다른 서버가 이어받으면 값이 바뀐다
     public record MaterialJob(
@@ -174,6 +181,54 @@ public class MaterialJobRepository {
                 .param("materialId", materialId)
                 .query(Boolean.class)
                 .single();
+    }
+
+    // API-023: 지운 자료를 그래프에서 정리하는 작업(JOB-03)을 접수한다.
+    // storagePath: 원본도 지워야 하면 그 위치, 이미 지웠으면 null
+    public void enqueueCleanup(long companyId, long handoverId, long materialId, UUID roundKey, String storagePath) {
+        jdbcClient.sql("""
+                        insert into jobs (company_id, handover_id, kind, status, target_type, target_id,
+                                          round_key, dedupe_key, payload)
+                        values (:companyId, :handoverId, 'graph_build', 'waiting', 'material', :materialId,
+                                :roundKey, :dedupeKey,
+                                jsonb_strip_nulls(jsonb_build_object('storagePath', cast(:storagePath as text))))
+                        """)
+                .param("companyId", companyId)
+                .param("handoverId", handoverId)
+                .param("materialId", materialId)
+                .param("roundKey", roundKey)
+                .param("dedupeKey", companyId + "/" + handoverId + "/graph_build/material/" + materialId)
+                .param("storagePath", storagePath)
+                .update();
+    }
+
+    // 지운 파일의 처리 실패가 건 화면에 계속 남지 않게 한다. 지운 뒤에는 다시 시도할 방법이 없다
+    public void clearErrorCode(long handoverId, long materialId) {
+        jdbcClient.sql("""
+                        update jobs set error_code = null
+                        where handover_id = :handoverId and kind = 'material_process'
+                          and target_type = 'material' and target_id = :materialId
+                        """)
+                .param("handoverId", handoverId)
+                .param("materialId", materialId)
+                .update();
+    }
+
+    public List<LeftOriginal> findLeftOriginals(int limit) {
+        return jdbcClient.sql("""
+                        select id as job_id, payload ->> 'storagePath' as storage_path from jobs
+                        where kind = 'graph_build' and target_type = 'material' and jsonb_exists(payload, 'storagePath')
+                        order by id limit :limit
+                        """)
+                .param("limit", limit)
+                .query(LeftOriginal.class)
+                .list();
+    }
+
+    public void forgetOriginal(long jobId) {
+        jdbcClient.sql("update jobs set payload = payload - 'storagePath' where id = :jobId")
+                .param("jobId", jobId)
+                .update();
     }
 
     // API-024: 해결되지 않은 그래프 작업 실패를 다시 대기시킨다. 다시 접수한 작업 수를 돌려준다.

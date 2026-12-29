@@ -4,6 +4,8 @@ import com.nagalge.domain.audit.service.AuditService;
 import com.nagalge.domain.handover.repository.HandoverRepository;
 import com.nagalge.domain.material.entity.HandoverMaterial;
 import com.nagalge.domain.material.repository.HandoverMaterialRepository;
+import com.nagalge.domain.material.repository.MaterialJobRepository;
+import com.nagalge.domain.material.repository.MaterialJobRepository.LeftOriginal;
 import lombok.RequiredArgsConstructor;
 import lombok.extern.slf4j.Slf4j;
 import org.springframework.beans.factory.annotation.Value;
@@ -21,6 +23,7 @@ public class OriginalCleaner {
     private static final int BATCH_SIZE = 100;
 
     private final HandoverMaterialRepository handoverMaterialRepository;
+    private final MaterialJobRepository materialJobRepository;
     private final HandoverRepository handoverRepository;
     private final MaterialStorage materialStorage;
     private final AuditService auditService;
@@ -41,6 +44,23 @@ public class OriginalCleaner {
         if (!enabled) return;
 
         handoverMaterialRepository.findDeletableOriginals(BATCH_SIZE).forEach(this::delete);
+    }
+
+    // 사람이 지운 자료(API-023)의 원본이 남았으면 다시 지운다. 삭제를 요청한 파일이라 enabled와 상관없이 지운다.
+    // 감사 기록은 자료를 지울 때 이미 남겼다
+    public void cleanDeleted() {
+        for (LeftOriginal original : materialJobRepository.findLeftOriginals(BATCH_SIZE)) {
+            try {
+                if (materialStorage.delete(original.storagePath())) {
+                    materialJobRepository.forgetOriginal(original.jobId());
+                } else {
+                    log.warn("지운 자료의 원본이 남아 다시 시도할게요: jobId={}", original.jobId());
+                }
+            } catch (RuntimeException e) {
+                log.warn("지운 자료의 원본을 지우지 못해 다시 시도할게요: jobId={}, {}",
+                        original.jobId(), e.getClass().getSimpleName());
+            }
+        }
     }
 
     private void delete(HandoverMaterial material) {
