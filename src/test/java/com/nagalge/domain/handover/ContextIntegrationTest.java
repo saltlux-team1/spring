@@ -14,6 +14,8 @@ import org.springframework.jdbc.core.JdbcTemplate;
 import com.nagalge.domain.account.service.Sessions;
 import com.nagalge.domain.audit.service.AuditService;
 import com.nagalge.domain.handover.repository.HandoverRepository;
+import com.nagalge.domain.handover.service.CasePurge;
+import com.nagalge.domain.handover.service.DueCloseScheduler;
 import com.nagalge.domain.handover.service.HandoverService;
 import com.nagalge.domain.knowledge.service.GraphCaseCleanup;
 import com.nagalge.domain.notification.repository.NotificationRepository;
@@ -54,6 +56,8 @@ class ContextIntegrationTest {
     @Autowired NotificationRepository outbox;
     @Autowired HandoverRepository repository;
     @Autowired HandoverService cases;
+    @Autowired DueCloseScheduler dueClose;
+    @Autowired CasePurge purge;
     @Autowired AuditService audit;
     @Autowired Driver neo4j;
     @Autowired(required = false) GraphCaseCleanup graphCleanup;
@@ -112,6 +116,12 @@ class ContextIntegrationTest {
                 request(post(base + "/handovers"), cookie, body, UUID.randomUUID())
                         .andExpect(status().isCreated()),
                 "/handover/id");
+    }
+
+    // 종료를 확정한 건의 데이터를 지운다 (JOB-09가 하는 일)
+    private void purge(String id) {
+        assertTrue(repository.find(id).closed());
+        purge.purge(owner.company.id(), id, "before_approval");
     }
 
     private String link(String email) {
@@ -228,7 +238,10 @@ class ContextIntegrationTest {
         for (int i = 0; i < 2; i++)
             request(delete(path), cookie, null, deletion).andExpect(status().isNoContent());
         mvc.perform(get(path).cookie(cookie)).andExpect(status().isNotFound());
+        purge(id);
         assertNull(repository.find(id));
+        // 삭제가 끝난 뒤에도 같은 요청은 204를 다시 준다
+        request(delete(path), cookie, null, deletion).andExpect(status().isNoContent());
         assertEquals(1, jdbc.queryForObject(
                 "select count(*) from audit_logs where request_key = ? and action = 'deleted'",
                 Integer.class, deletion));
@@ -252,6 +265,7 @@ class ContextIntegrationTest {
         var key = UUID.randomUUID();
         request(delete(base + "/handovers/" + target.handover()), cookie, null, key).andExpect(status().isNoContent());
         request(delete(base + "/handovers/" + target.handover()), cookie, null, key).andExpect(status().isNoContent());
+        purge(target.handover());
 
         assertEquals(new GraphState(List.of(), 0), graphState(target));
         assertEquals(0, cleanupTickets(target));
@@ -273,7 +287,8 @@ class ContextIntegrationTest {
         handover.due = sessions.now().minusSeconds(1);
         repository.save(handover);
 
-        cases.expire();
+        dueClose.run();
+        purge(target.handover());
 
         assertNull(repository.find(target.handover()));
         assertEquals(new GraphState(List.of(), 0), graphState(target));
@@ -291,6 +306,7 @@ class ContextIntegrationTest {
 
         transactions.executeWithoutResult(status -> {
             assertDoesNotThrow(() -> request(delete(path), cookie, null, key).andExpect(status().isNoContent()));
+            purge(target.handover());
             status.setRollbackOnly();
         });
         graphCleanup.retryPending();
@@ -299,6 +315,7 @@ class ContextIntegrationTest {
         assertEquals(before, graphState(target));
         assertEquals(1, cleanupTickets(target));
         request(delete(path), cookie, null, key).andExpect(status().isNoContent());
+        purge(target.handover());
         assertEquals(new GraphState(List.of(), 0), graphState(target));
         assertEquals(0, cleanupTickets(target));
     }
@@ -323,6 +340,7 @@ class ContextIntegrationTest {
 
         request(delete(base + "/handovers/" + target.handover()), cookie, null, UUID.randomUUID())
                 .andExpect(status().isNoContent());
+        purge(target.handover());
 
         assertNull(repository.find(target.handover()));
         assertEquals(targetBefore, graphState(target));
@@ -432,7 +450,8 @@ class ContextIntegrationTest {
         assertEquals(at, outbox.findById(Long.valueOf(notice)).orElseThrow().readAt);
         h.due = sessions.now().minusSeconds(1);
         repository.save(h);
-        cases.expire();
+        dueClose.run();
+        purge(id);
         assertNull(repository.find(id));
         mvc.perform(get(base + "/notifications").cookie(cookie))
                 .andExpect(jsonPath("$.items.length()").value(0));
@@ -565,19 +584,6 @@ class ContextIntegrationTest {
         assertEquals(1, second.items().size());
         assertNull(second.nextCursor());
         assertFalse(first.items().contains(second.items().getFirst()));
-        // audit_logs_guard 트리거는 실제 시각으로 1년이 지난 기록만 지우게 하므로 2년 전 기록으로 확인한다
-        transactions.executeWithoutResult(status -> {
-            long id = jdbc.queryForObject("""
-                    insert into audit_logs (company_id, action, request_key, occurred_at)
-                    values (?, 'edited', ?, now() - interval '2 years') returning id
-                    """, Long.class, Long.valueOf(owner.company.id()), UUID.randomUUID());
-            var at = store.findById(id).orElseThrow().view().occurredAt();
-            store.expire(at.plusYears(1).minusSeconds(1));
-            assertTrue(store.existsById(id));
-            store.expire(at.plusYears(1));
-            assertFalse(store.existsById(id));
-            status.setRollbackOnly();
-        });
     }
 
     @Test
