@@ -2,6 +2,7 @@ package com.nagalge.domain.evaluation.dto;
 
 import java.time.OffsetDateTime;
 
+/** 운영 지표 API (API-059)의 응답 */
 public class MetricsDto {
 
     /** API-059 응답. 셀 것이 없는 지표는 0이 아니라 null이다 */

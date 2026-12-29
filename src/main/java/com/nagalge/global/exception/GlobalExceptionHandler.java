@@ -19,6 +19,7 @@ import org.springframework.web.bind.annotation.PathVariable;
 import org.springframework.web.bind.annotation.RestControllerAdvice;
 import org.springframework.web.method.annotation.HandlerMethodValidationException;
 import org.springframework.web.method.annotation.MethodArgumentTypeMismatchException;
+import org.springframework.web.multipart.MaxUploadSizeExceededException;
 import org.springframework.web.multipart.MultipartException;
 import org.springframework.web.multipart.support.MissingServletRequestPartException;
 import org.springframework.web.servlet.resource.NoResourceFoundException;
@@ -89,22 +90,21 @@ public class GlobalExceptionHandler {
         return respondInvalid(List.of(new FieldErrorDetail(e.getParameterName(), "required")));
     }
 
-    /** 필수 파일 칸(multipart 의 file 등)이 없음 */
+    /** 필수 헤더(Idempotency-Key 등)가 없음 */
+    @ExceptionHandler(MissingRequestHeaderException.class)
+    public ResponseEntity<ErrorResponse> handleMissingHeader(MissingRequestHeaderException e) {
+        return respondInvalid(List.of(new FieldErrorDetail(e.getHeaderName(), "required")));
+    }
+
     @ExceptionHandler(MissingServletRequestPartException.class)
     public ResponseEntity<ErrorResponse> handleMissingPart(MissingServletRequestPartException e) {
         return respondInvalid(List.of(new FieldErrorDetail(e.getRequestPartName(), "required")));
     }
 
-    /** multipart 가 아닌 본문을 보냈거나, 올린 파일이 크기 한도를 넘음 */
     @ExceptionHandler(MultipartException.class)
     public ResponseEntity<ErrorResponse> handleMultipart(MultipartException e) {
-        return respond(ErrorCode.VALIDATION_FAILED);
-    }
-
-    /** 필수 헤더(Idempotency-Key 등)가 없음 */
-    @ExceptionHandler(MissingRequestHeaderException.class)
-    public ResponseEntity<ErrorResponse> handleMissingHeader(MissingRequestHeaderException e) {
-        return respondInvalid(List.of(new FieldErrorDetail(e.getHeaderName(), "required")));
+        String reason = e instanceof MaxUploadSizeExceededException ? "out_of_range" : "invalid_format";
+        return respondInvalid(List.of(new FieldErrorDetail("files", reason)));
     }
 
     /** JSON 문법이 틀렸거나 JSON 이 아닌 본문을 보냄 */

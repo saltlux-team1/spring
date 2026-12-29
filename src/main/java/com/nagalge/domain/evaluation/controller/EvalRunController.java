@@ -17,28 +17,32 @@ import org.springframework.web.bind.annotation.*;
 
 import java.util.UUID;
 
+/** 평가 실행과 결과 (API-055~058). 슈퍼어드민만 쓴다 */
 @RestController
 @RequestMapping("/api/v1/admin/eval-runs")
 @Tag(name = "평가")
 public class EvalRunController {
-    private final EvalRunService evalRuns;
+    private final EvalRunService evalRunService;
 
-    public EvalRunController(EvalRunService evalRuns) {
-        this.evalRuns = evalRuns;
+    public EvalRunController(EvalRunService evalRunService) {
+        this.evalRunService = evalRunService;
     }
 
+    /** API-057 평가 결과 목록 */
     @GetMapping
     @Operation(operationId = "listEvalRuns", summary = "평가 결과 목록")
     public ListResponse list(@AuthenticationPrincipal String token) {
-        return evalRuns.list(token);
+        return evalRunService.list(token);
     }
 
+    /** API-058 평가 결과 보기 */
     @GetMapping("/{runId}")
     @Operation(operationId = "getEvalRun", summary = "평가 결과 보기")
     public DetailResponse get(@AuthenticationPrincipal String token, @PathVariable String runId) {
-        return evalRuns.get(token, runId);
+        return evalRunService.get(token, runId);
     }
 
+    /** API-055 평가 실행 */
     @PostMapping
     @Operation(operationId = "startEvalRun", summary = "평가 실행")
     @ResponseStatus(HttpStatus.ACCEPTED)
@@ -46,9 +50,10 @@ public class EvalRunController {
             @AuthenticationPrincipal String token,
             @RequestHeader("Idempotency-Key") UUID key,
             @Valid @RequestBody StartRequest body) {
-        return evalRuns.start(token, key, body);
+        return evalRunService.start(token, key, body);
     }
 
+    /** API-056 LangSmith 기록 다시 시도 */
     @PostMapping("/{runId}/record-retry")
     @Operation(operationId = "retryEvalRecord", summary = "LangSmith 기록 다시 시도")
     @ResponseStatus(HttpStatus.ACCEPTED)
@@ -56,6 +61,6 @@ public class EvalRunController {
             @AuthenticationPrincipal String token,
             @PathVariable String runId,
             @RequestHeader("Idempotency-Key") UUID key) {
-        return evalRuns.retryRecord(token, runId, key);
+        return evalRunService.retryRecord(token, runId, key);
     }
 }

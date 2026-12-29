@@ -5,12 +5,13 @@ import org.springframework.data.jpa.repository.*;
 
 import java.math.BigDecimal;
 import java.util.List;
+import java.util.Optional;
 
 public interface EvalResultRepository extends JpaRepository<EvalResult, Long> {
     List<EvalResult> findByRunIdOrderByIdAsc(Long runId);
 
     // JOB-10: 대기 문항을 id 순으로 하나씩. 중단 뒤에도 남은 대기 문항부터 이어 간다
-    EvalResult findFirstByRunIdAndResultOrderByIdAsc(Long runId, String result);
+    Optional<EvalResult> findFirstByRunIdAndResultOrderByIdAsc(Long runId, String result);
 
     interface RunProgress {
         Long getRunId();
@@ -34,7 +35,7 @@ public interface EvalResultRepository extends JpaRepository<EvalResult, Long> {
                   from eval_results group by run_id, question) q
             group by run_id
             """, nativeQuery = true)
-    List<RunProgress> progressByRun();
+    List<RunProgress> findProgressByRun();
 
     // API-057: 실행·검색 방식마다 채점한 문항 수와 점수 합, 오류 수, 비용
     @Query(value = """
@@ -45,5 +46,5 @@ public interface EvalResultRepository extends JpaRepository<EvalResult, Long> {
                    sum(cost_usd) as "costUsd"
             from eval_results group by run_id, search_mode
             """, nativeQuery = true)
-    List<RunModeTotals> totalsByRunAndMode();
+    List<RunModeTotals> findTotalsByRunAndMode();
 }

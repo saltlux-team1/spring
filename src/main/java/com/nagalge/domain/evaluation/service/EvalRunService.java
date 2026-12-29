@@ -9,6 +9,8 @@ import com.nagalge.domain.evaluation.entity.EvalResult;
 import com.nagalge.domain.evaluation.entity.EvalRun;
 import com.nagalge.domain.evaluation.entity.GoldenQuestion;
 import com.nagalge.domain.evaluation.repository.EvalResultRepository;
+import com.nagalge.domain.evaluation.repository.EvalResultRepository.RunModeTotals;
+import com.nagalge.domain.evaluation.repository.EvalResultRepository.RunProgress;
 import com.nagalge.domain.evaluation.repository.EvalRunRepository;
 import com.nagalge.domain.evaluation.repository.GoldenQuestionRepository;
 import com.nagalge.global.exception.BusinessException;
@@ -17,50 +19,79 @@ import org.springframework.transaction.annotation.Transactional;
 
 import java.util.*;
 
+/** 평가 실행과 결과 (API-055~058). 답변·채점·기록은 JOB-10과 JOB-11이 한다 */
 @Service
 @Transactional
 public class EvalRunService {
     // 용도별로 사실 등록이 끝나 있어야 하는 문항 수
-    static final int DEV_MIN = 100, TEST_MIN = 300;
+    static final int DEV_MIN = 100;
+    static final int TEST_MIN = 300;
+
+    private static final String SUPER_ADMIN = "super_admin";
+    // 이미 기록이 끝난 실행에 다시 시도를 눌렀을 때의 안내 (API-056)
+    private static final String ALREADY_DONE = "already_done";
 
     private final Sessions sessions;
-    private final EvalRunRepository runs;
-    private final EvalResultRepository results;
-    private final GoldenQuestionRepository questions;
-    private final EvalRunDetails details;
+    private final EvalRunRepository evalRunRepository;
+    private final EvalResultRepository evalResultRepository;
+    private final GoldenQuestionRepository goldenQuestionRepository;
+    private final EvalRunDetails evalRunDetails;
 
-    public EvalRunService(Sessions sessions, EvalRunRepository runs, EvalResultRepository results,
-                          GoldenQuestionRepository questions, EvalRunDetails details) {
+    public EvalRunService(
+            Sessions sessions,
+            EvalRunRepository evalRunRepository,
+            EvalResultRepository evalResultRepository,
+            GoldenQuestionRepository goldenQuestionRepository,
+            EvalRunDetails evalRunDetails
+    ) {
         this.sessions = sessions;
-        this.runs = runs;
-        this.results = results;
-        this.questions = questions;
-        this.details = details;
+        this.evalRunRepository = evalRunRepository;
+        this.evalResultRepository = evalResultRepository;
+        this.goldenQuestionRepository = goldenQuestionRepository;
+        this.evalRunDetails = evalRunDetails;
     }
 
     /** API-057 평가 결과 목록. 결과 행을 모두 읽지 않고 DB 에서 집계한 값으로 만든다 */
     public ListResponse list(String token) {
-        sessions.current(token).require("super_admin");
-        Map<Long, Progress> progress = new HashMap<>();
-        for (var p : results.progressByRun()) {
-            progress.put(p.getRunId(), new Progress(p.getDone().intValue(), p.getTotal().intValue()));
-        }
-        Map<Long, Map<String, ModeTotals>> totals = new HashMap<>();
-        for (var t : results.totalsByRunAndMode()) {
-            totals.computeIfAbsent(t.getRunId(), id -> new HashMap<>()).put(t.getSearchMode(),
-                    new ModeTotals(t.getGraded(), t.getScoreSum(), t.getErrors(), t.getCostUsd()));
-        }
-        return new ListResponse(runs.findAllByOrderByStartedAtDescIdDesc().stream()
-                .map(run -> Run.of(run, progress.getOrDefault(run.rawId(), new Progress(0, 0)),
-                        totals.getOrDefault(run.rawId(), Map.of())))
+        sessions.current(token).require(SUPER_ADMIN);
+        Map<Long, Progress> progress = findProgressByRun();
+        Map<Long, Map<String, ModeTotals>> totals = findTotalsByRun();
+
+        return new ListResponse(evalRunRepository.findAllByOrderByStartedAtDescIdDesc().stream()
+                .map(run -> Run.of(
+                        run,
+                        progress.getOrDefault(run.getId(), new Progress(0, 0)),
+                        totals.getOrDefault(run.getId(), Map.of())))
                 .toList());
+    }
+
+    private Map<Long, Progress> findProgressByRun() {
+        Map<Long, Progress> progress = new HashMap<>();
+        for (RunProgress row : evalResultRepository.findProgressByRun()) {
+            progress.put(row.getRunId(), new Progress(row.getDone().intValue(), row.getTotal().intValue()));
+        }
+
+        return progress;
+    }
+
+    // 실행 ID → 검색 방식 → 합계
+    private Map<Long, Map<String, ModeTotals>> findTotalsByRun() {
+        Map<Long, Map<String, ModeTotals>> totals = new HashMap<>();
+        for (RunModeTotals row : evalResultRepository.findTotalsByRunAndMode()) {
+            var modeTotals = new ModeTotals(row.getGraded(), row.getScoreSum(), row.getErrors(), row.getCostUsd());
+            totals.computeIfAbsent(row.getRunId(), runId -> new HashMap<>()).put(row.getSearchMode(), modeTotals);
+        }
+
+        return totals;
     }
 
     /** API-058 평가 결과 보기. 저장해 둔 값만 쓰므로 LangSmith 가 열리지 않아도 보인다 */
     public DetailResponse get(String token, String runId) {
-        sessions.current(token).require("super_admin");
-        EvalRun run = runs.findById(Sessions.parseId(runId)).orElseThrow(() -> new BusinessException(NOT_FOUND));
-        return details.of(run, results.findByRunIdOrderByIdAsc(run.rawId()));
+        sessions.current(token).require(SUPER_ADMIN);
+        EvalRun run = evalRunRepository.findById(Sessions.parseId(runId))
+                .orElseThrow(() -> new BusinessException(NOT_FOUND));
+
+        return evalRunDetails.toDetail(run, evalResultRepository.findByRunIdOrderByIdAsc(run.getId()));
     }
 
     /**
@@ -68,44 +99,61 @@ public class EvalRunService {
      * 실제 답변·채점·기록은 JOB-10 이 진행 중(running) 실행을 잡아서 한다
      */
     public RunResponse start(String token, UUID key, StartRequest body) {
-        Member m = sessions.current(token);
-        m.require("super_admin");
-        return sessions.once(m, "eval-run", key, body, RunResponse.class, () -> begin(m, key, body));
+        Member member = sessions.current(token);
+        member.require(SUPER_ADMIN);
+        return sessions.once(member, "eval-run", key, body, RunResponse.class, () -> startNew(member, key, body));
     }
 
-    private RunResponse begin(Member m, UUID key, StartRequest body) {
-        runs.lockStart();
-        long memberId = Long.parseLong(m.id());
+    private RunResponse startNew(Member member, UUID key, StartRequest body) {
+        evalRunRepository.lockStart();
+        long memberId = Long.parseLong(member.id());
         // 요청 기록(24시간)이 지난 뒤 같은 키로 다시 와도 실행을 두 번 만들지 않는다 (eval_runs_request_key)
-        EvalRun same = runs.findByStartedByAndRequestKey(memberId, key);
-        if (same != null) {
-            if (!same.purpose().equals(body.purpose()) || !same.searchMode().equals(body.searchMode())) {
-                throw new BusinessException(IDEMPOTENCY_CONFLICT);
-            }
-            return new RunResponse(Run.of(same, results.findByRunIdOrderByIdAsc(same.rawId())));
-        }
-        if (runs.existsByStatus("running")) throw new BusinessException(EVAL_RUNNING);
+        Optional<EvalRun> same = evalRunRepository.findByStartedByAndRequestKey(memberId, key);
+        if (same.isPresent()) return toSameRunResponse(same.get(), body);
+        if (evalRunRepository.existsByStatus(EvalRun.RUNNING)) throw new BusinessException(EVAL_RUNNING);
 
         // 복사가 끝날 때까지 골든셋 교체(API-051)를 막는다
-        questions.lockForCopy();
-        if (questions.countByPurposeAndRequiredFactsIsNotNull("dev") < DEV_MIN
-                || questions.countByPurposeAndRequiredFactsIsNotNull("test") < TEST_MIN) {
+        goldenQuestionRepository.lockForCopy();
+        checkGoldenSetReady();
+
+        Long evaluationHandoverId = evalRunRepository.findEvaluationHandoverId()
+                .orElseGet(evalRunRepository::createEvaluationHandover);
+        EvalRun run = evalRunRepository.save(new EvalRun(
+                evaluationHandoverId, body.purpose(), body.searchMode(), key, memberId, sessions.now()));
+
+        return new RunResponse(Run.of(run, createResults(run)));
+    }
+
+    private RunResponse toSameRunResponse(EvalRun same, StartRequest body) {
+        if (!same.getPurpose().equals(body.purpose()) || !same.getSearchMode().equals(body.searchMode())) {
+            throw new BusinessException(IDEMPOTENCY_CONFLICT);
+        }
+
+        return new RunResponse(Run.of(same, evalResultRepository.findByRunIdOrderByIdAsc(same.getId())));
+    }
+
+    private void checkGoldenSetReady() {
+        if (goldenQuestionRepository.countByPurposeAndRequiredFactsIsNotNull(GoldenQuestion.DEV) < DEV_MIN
+                || goldenQuestionRepository.countByPurposeAndRequiredFactsIsNotNull(GoldenQuestion.TEST) < TEST_MIN) {
             throw new BusinessException(GOLDEN_SET_SHORT);
         }
+    }
 
-        Long handover = runs.findEvaluationHandoverId();
-        if (handover == null) handover = runs.createEvaluationHandover();
-        EvalRun run = runs.save(new EvalRun(handover, body.purpose(), body.searchMode(), key, memberId,
-                sessions.now()));
+    // 질문·기대 답·사실·정답 구간을 이 실행에 고정한다
+    private List<EvalResult> createResults(EvalRun run) {
+        List<String> modes = EvalRun.toResultModes(run.getSearchMode());
+        List<GoldenQuestion> goldenQuestions =
+                goldenQuestionRepository.findByPurposeAndRequiredFactsIsNotNullOrderByIdAsc(run.getPurpose());
 
-        List<String> modes = body.searchMode().equals("compare") ? List.of("graph", "vector") : List.of("graph");
-        List<EvalResult> rows = new ArrayList<>();
-        // 질문·기대 답·사실·정답 구간을 이 실행에 고정한다
-        for (GoldenQuestion q : questions.findByPurposeAndRequiredFactsIsNotNullOrderByIdAsc(body.purpose())) {
-            for (String mode : modes) rows.add(new EvalResult(run.rawId(), mode, q));
+        List<EvalResult> results = new ArrayList<>();
+        for (GoldenQuestion goldenQuestion : goldenQuestions) {
+            for (String mode : modes) {
+                results.add(new EvalResult(run.getId(), mode, goldenQuestion));
+            }
         }
-        results.saveAll(rows);
-        return new RunResponse(Run.of(run, rows));
+        evalResultRepository.saveAll(results);
+
+        return results;
     }
 
     /**
@@ -113,25 +161,31 @@ public class EvalRunService {
      * 실제 기록은 JOB-11 이 같은 외부 기록 UUID·같은 결과로 한다. 답 생성·채점은 다시 하지 않는다
      */
     public RecordRetryResponse retryRecord(String token, String runId, UUID key) {
-        Member m = sessions.current(token);
-        m.require("super_admin");
+        Member member = sessions.current(token);
+        member.require(SUPER_ADMIN);
         long id = Sessions.parseId(runId);
-        return sessions.once(m, "eval-record-retry", key, new RecordRetryRequest(runId), RecordRetryResponse.class,
+
+        return sessions.once(member, "eval-record-retry", key, new RecordRetryRequest(runId), RecordRetryResponse.class,
                 () -> acceptRecordRetry(id, key));
     }
 
     private RecordRetryResponse acceptRecordRetry(long id, UUID key) {
-        EvalRun run = runs.lockById(id);
-        if (run == null) throw new BusinessException(NOT_FOUND);
+        EvalRun run = evalRunRepository.lockById(id).orElseThrow(() -> new BusinessException(NOT_FOUND));
         // 이미 기록이 끝났으면 다시 기록하지 않고 기존 결과를 준다
-        if (run.status().equals("completed")) {
-            return new RecordRetryResponse(Run.of(run, results.findByRunIdOrderByIdAsc(id)), "already_done");
+        if (run.getStatus().equals(EvalRun.COMPLETED)) {
+            return toRecordRetryResponse(run, ALREADY_DONE);
         }
         // 모든 문항을 처리했고 LangSmith 기록만 실패한 실행만 (JOB-10 은 그때만 record_failed 로 끝낸다)
-        if (!run.status().equals("record_failed")) throw new BusinessException(NOT_RETRYABLE);
+        if (!run.getStatus().equals(EvalRun.RECORD_FAILED)) throw new BusinessException(NOT_RETRYABLE);
         // 요청 기록(24시간)이 지난 뒤 같은 키로 다시 오면 새로 접수하지 않고 지금 상태를 준다.
         // JOB-11 이 처리 중이면 접수를 하나로 둔다 (acceptRecordRetry)
         if (!run.recordRetryAcceptedWith(key)) run.acceptRecordRetry(key);
-        return new RecordRetryResponse(Run.of(run, results.findByRunIdOrderByIdAsc(id)), null);
+
+        return toRecordRetryResponse(run, null);
+    }
+
+    private RecordRetryResponse toRecordRetryResponse(EvalRun run, String notice) {
+        return new RecordRetryResponse(
+                Run.of(run, evalResultRepository.findByRunIdOrderByIdAsc(run.getId())), notice);
     }
 }

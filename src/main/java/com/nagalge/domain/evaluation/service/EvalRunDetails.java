@@ -2,12 +2,10 @@ package com.nagalge.domain.evaluation.service;
 
 import com.nagalge.domain.evaluation.dto.EvalAiDto.FactJudgement;
 import com.nagalge.domain.evaluation.dto.EvalAiDto.ModeSummary;
-import com.nagalge.domain.evaluation.dto.EvalAiDto.Span;
 import com.nagalge.domain.evaluation.dto.EvalRunDto.*;
 import com.nagalge.domain.evaluation.entity.EvalResult;
 import com.nagalge.domain.evaluation.entity.EvalRun;
 import org.springframework.stereotype.Component;
-import tools.jackson.core.type.TypeReference;
 import tools.jackson.databind.ObjectMapper;
 
 import java.util.List;
@@ -18,55 +16,68 @@ import java.util.List;
  */
 @Component
 public class EvalRunDetails {
-    private static final int FULL_SCORE = 5;
-    private static final TypeReference<List<String>> STRINGS = new TypeReference<>() {};
-    private static final TypeReference<List<Span>> SPANS = new TypeReference<>() {};
-    private static final TypeReference<List<FactJudgement>> JUDGEMENTS = new TypeReference<>() {};
+    // 채점(IAPI-009)이 주는 사실 종류
+    private static final String REQUIRED = "required";
+    private static final String OPTIONAL = "optional";
 
-    private final EvalRecords records;
-    private final ObjectMapper json;
+    private final EvalRecords evalRecords;
+    private final ObjectMapper objectMapper;
 
-    public EvalRunDetails(EvalRecords records, ObjectMapper json) {
-        this.records = records;
-        this.json = json;
+    public EvalRunDetails(EvalRecords evalRecords, ObjectMapper objectMapper) {
+        this.evalRecords = evalRecords;
+        this.objectMapper = objectMapper;
     }
 
-    public DetailResponse of(EvalRun run, List<EvalResult> rows) {
-        List<ModeSummary> modes = records.summaries(run, rows);
+    public DetailResponse toDetail(EvalRun run, List<EvalResult> rows) {
+        List<ModeSummary> modes = evalRecords.toModeSummaries(run, rows);
         return new DetailResponse(Run.of(run, rows),
-                new Retrieval(scores(modes, "graph"), scores(modes, "vector")),
-                rows.stream().filter(EvalRunDetails::failed).map(this::failure).toList());
+                new Retrieval(toScores(modes, EvalResult.GRAPH), toScores(modes, EvalResult.VECTOR)),
+                rows.stream().filter(EvalRunDetails::isFailure).map(this::toFailure).toList());
     }
 
     /** 5점이 아닌 채점 문항과 처리 오류 문항. 대기 문항은 아직 실패가 아니다 */
-    private static boolean failed(EvalResult r) {
-        return r.result().equals("error") || r.result().equals("graded") && r.score().intValue() < FULL_SCORE;
+    private static boolean isFailure(EvalResult result) {
+        if (result.getResult().equals(EvalResult.ERROR)) return true;
+
+        return result.getResult().equals(EvalResult.GRADED) && result.getScore().intValue() < EvalResult.FULL_SCORE;
     }
 
-    private static RetrievalScores scores(List<ModeSummary> modes, String mode) {
-        return modes.stream().filter(m -> m.searchMode().equals(mode)).findFirst()
-                .map(m -> new RetrievalScores(m.recallAt5(), m.precisionAt5(), m.mrr()))
+    private static RetrievalScores toScores(List<ModeSummary> modes, String mode) {
+        return modes.stream()
+                .filter(summary -> summary.searchMode().equals(mode))
+                .findFirst()
+                .map(summary -> new RetrievalScores(summary.recallAt5(), summary.precisionAt5(), summary.mrr()))
                 .orElse(null);
     }
 
-    private Failure failure(EvalResult r) {
-        return new Failure(r.searchMode(), r.question(), r.expectedAnswer(), r.answer(), r.result(),
-                read(r.requiredFacts(), STRINGS), read(r.optionalFacts(), STRINGS),
-                read(r.evidenceSpans(), SPANS), read(r.evidence(), SPANS),
-                r.factJudgements() == null ? null : verdicts(read(r.factJudgements(), JUDGEMENTS)),
-                r.score() == null ? null : r.score().intValue());
+    private Failure toFailure(EvalResult result) {
+        return new Failure(
+                result.getSearchMode(),
+                result.getQuestion(),
+                result.getExpectedAnswer(),
+                result.getAnswer(),
+                result.getResult(),
+                EvalJson.readList(objectMapper, result.getRequiredFacts(), EvalJson.FACTS),
+                EvalJson.readList(objectMapper, result.getOptionalFacts(), EvalJson.FACTS),
+                EvalJson.readList(objectMapper, result.getEvidenceSpans(), EvalJson.SPANS),
+                EvalJson.readList(objectMapper, result.getEvidence(), EvalJson.SPANS),
+                toFactVerdicts(result.getFactJudgements()),
+                result.getScore() == null ? null : result.getScore().intValue());
     }
 
-    private static FactVerdicts verdicts(List<FactJudgement> judgements) {
-        return new FactVerdicts(verdicts(judgements, "required"), verdicts(judgements, "optional"));
+    // 채점하지 못한 문항(판정 없음)은 null
+    private FactVerdicts toFactVerdicts(String factJudgements) {
+        if (factJudgements == null) return null;
+
+        List<FactJudgement> judgements = EvalJson.readList(objectMapper, factJudgements, EvalJson.JUDGEMENTS);
+        return new FactVerdicts(listVerdicts(judgements, REQUIRED), listVerdicts(judgements, OPTIONAL));
     }
 
     // 채점(IAPI-009)이 사실 순서대로 판정을 주므로 저장된 순서를 그대로 쓴다
-    private static List<String> verdicts(List<FactJudgement> judgements, String kind) {
-        return judgements.stream().filter(j -> j.kind().equals(kind)).map(FactJudgement::verdict).toList();
-    }
-
-    private <T> List<T> read(String raw, TypeReference<List<T>> type) {
-        return raw == null ? List.of() : json.readValue(raw, type);
+    private static List<String> listVerdicts(List<FactJudgement> judgements, String kind) {
+        return judgements.stream()
+                .filter(judgement -> judgement.kind().equals(kind))
+                .map(FactJudgement::verdict)
+                .toList();
     }
 }

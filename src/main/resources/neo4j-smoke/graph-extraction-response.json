@@ -1,0 +1,30 @@
+{
+  "facts": [
+    {
+      "questionId": "801",
+      "item": "주요 거래처 단가",
+      "value": "1,200원",
+      "decidedOn": "2026-11-03",
+      "metadata": {
+        "counterparty": "한빛상사"
+      },
+      "sourceChunkIds": ["7002", "7003"]
+    },
+    {
+      "questionId": "802",
+      "item": "정산 주기",
+      "value": "매월 말일",
+      "decidedOn": null,
+      "metadata": {
+        "counterparty": "한빛상사"
+      },
+      "sourceChunkIds": ["7003"]
+    }
+  ],
+  "aiCalls": [
+    {
+      "callRef": "sample-call",
+      "purpose": "graph_extract"
+    }
+  ]
+}

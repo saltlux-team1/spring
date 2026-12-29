@@ -1,15 +1,24 @@
 package com.nagalge.domain.evaluation.entity;
 
 import jakarta.persistence.*;
+import lombok.AccessLevel;
+import lombok.Getter;
+import lombok.NoArgsConstructor;
 import org.hibernate.annotations.JdbcTypeCode;
 import org.hibernate.type.SqlTypes;
 
 import java.time.OffsetDateTime;
 
-// 골든셋 문항 (TBL-023). 사실·정답 구간은 jsonb 원문을 그대로 담는다
+/** 골든셋 문항 (TBL-023). 사실·정답 구간은 jsonb 원문을 그대로 담는다 */
+@Getter
 @Entity
 @Table(name = "golden_questions")
+@NoArgsConstructor(access = AccessLevel.PROTECTED)
 public class GoldenQuestion {
+    // purpose
+    public static final String DEV = "dev";     // 개발용
+    public static final String TEST = "test";   // 시험용
+
     @Id @GeneratedValue(strategy = GenerationType.IDENTITY)
     private Long id;
     private String purpose;
@@ -23,8 +32,6 @@ public class GoldenQuestion {
     @JdbcTypeCode(SqlTypes.JSON) private String evidenceSpans;
     private OffsetDateTime updatedAt;
 
-    protected GoldenQuestion() {}
-
     public GoldenQuestion(String purpose, String question, String expectedAnswer, String requiredFacts,
                           String optionalFacts, String evidenceSpans, OffsetDateTime now) {
         this.purpose = purpose;
@@ -37,7 +44,7 @@ public class GoldenQuestion {
     }
 
     /** API-053. 용도는 바꾸지 않는다. 사실만 고쳐도 변경 시각을 새로 적는다 */
-    public void edit(String question, String expectedAnswer, String requiredFacts, String optionalFacts,
+    public void update(String question, String expectedAnswer, String requiredFacts, String optionalFacts,
                      String evidenceSpans, OffsetDateTime now) {
         this.question = question;
         this.expectedAnswer = expectedAnswer;
@@ -46,13 +53,4 @@ public class GoldenQuestion {
         this.evidenceSpans = evidenceSpans;
         this.updatedAt = now;
     }
-
-    public String id() { return id.toString(); }
-    public String purpose() { return purpose; }
-    public String question() { return question; }
-    public String expectedAnswer() { return expectedAnswer; }
-    public String requiredFacts() { return requiredFacts; }
-    public String optionalFacts() { return optionalFacts; }
-    public String evidenceSpans() { return evidenceSpans; }
-    public OffsetDateTime updatedAt() { return updatedAt; }
 }
