@@ -16,57 +16,63 @@ import org.springframework.security.core.annotation.AuthenticationPrincipal;
 import java.time.*;
 import java.util.*;
 
+/** 인수인계 건 (API-014~019) */
 @RestController
 @RequestMapping("/api/v1/handovers")
 @Tag(name = "인수인계 건")
 public class HandoverController {
-    private final HandoverService service;
+    private final HandoverService handoverService;
 
-    public HandoverController(HandoverService service) {
-        this.service = service;
+    public HandoverController(HandoverService handoverService) {
+        this.handoverService = handoverService;
     }
 
+    /** API-014 인수인계 건 생성 */
     @PostMapping
     @Operation(operationId = "createHandover", summary = "인수인계 건 생성과 담당자 초대")
     @ResponseStatus(HttpStatus.CREATED)
     public Created create(
-            @AuthenticationPrincipal String token,
+            @AuthenticationPrincipal String memberId,
             @RequestHeader("Idempotency-Key") UUID key,
             @Valid @RequestBody Create body) {
-        return service.create(token, key, body);
+        return handoverService.create(memberId, key, body);
     }
 
+    /** API-015 인수인계 건 목록 */
     @GetMapping
     @Operation(operationId = "listHandovers", summary = "내 건 목록과 진행 상태")
-    public Map<String, List<Summary>> list(
-            @AuthenticationPrincipal String token) {
-        return Map.of("items", service.list(token));
+    public Handovers list(
+            @AuthenticationPrincipal String memberId) {
+        return new Handovers(handoverService.list(memberId));
     }
 
+    /** API-016 건 화면 */
     @GetMapping("/{handoverId}")
     @Operation(operationId = "getHandover", summary = "건 상세 조회")
-    public Detail detail(
-            @AuthenticationPrincipal String token,
+    public Detail get(
+            @AuthenticationPrincipal String memberId,
             @PathVariable String handoverId) {
-        return service.detail(token, handoverId);
+        return handoverService.get(memberId, handoverId);
     }
 
+    /** API-017 직접 작성 전환 */
     @PostMapping("/{handoverId}/direct-write")
     @Operation(operationId = "switchToDirectWrite", summary = "상급자 직접 작성으로 전환")
-    public Map<String, Object> direct(
-            @AuthenticationPrincipal String token,
+    public ChangedHandover switchToDirectWrite(
+            @AuthenticationPrincipal String memberId,
             @PathVariable String handoverId,
             @RequestHeader("Idempotency-Key") UUID key) {
-        return service.change(token, handoverId, key, true);
+        return handoverService.switchToDirectWrite(memberId, handoverId, key);
     }
 
+    /** API-018 종료 선언 */
     @PostMapping("/{handoverId}/close-declaration")
     @Operation(operationId = "declareClose", summary = "승인된 건 종료 선언")
-    public Map<String, Object> declare(
-            @AuthenticationPrincipal String token,
+    public ChangedHandover declareClose(
+            @AuthenticationPrincipal String memberId,
             @PathVariable String handoverId,
             @RequestHeader("Idempotency-Key") UUID key) {
-        return service.change(token, handoverId, key, false);
+        return handoverService.declareClose(memberId, handoverId, key);
     }
 
     @DeleteMapping("/{handoverId}")
@@ -76,6 +82,6 @@ public class HandoverController {
             @AuthenticationPrincipal String token,
             @PathVariable String handoverId,
             @RequestHeader("Idempotency-Key") UUID key) {
-        service.delete(token, handoverId, key);
+        handoverService.delete(token, handoverId, key);
     }
 }

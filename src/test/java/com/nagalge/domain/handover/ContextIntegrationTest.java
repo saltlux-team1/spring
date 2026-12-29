@@ -570,10 +570,10 @@ class ContextIntegrationTest {
         var root = accounts.find("root@example.org").id();
         for (int i = 0; i < 3; i++)
             audit.record(owner, owner.company.id(), "edited", null, "member", owner.id());
-        var first = audit.read(root, owner.company.id(), null, null, "edited", Long.MAX_VALUE, 2);
+        var first = audit.list(root, owner.company.id(), null, null, "edited", Long.MAX_VALUE, 2);
         assertEquals(2, first.items().size());
         var second =
-                audit.read(
+                audit.list(
                         root,
                         owner.company.id(),
                         null,
