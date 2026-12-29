@@ -123,7 +123,7 @@
 - [x] JOB-02 자료 처리 · 12/22~12/24 · `MATERIAL_PROCESS_ENABLED=true`일 때만 실행된다
 - [x] IAPI-001 임베딩 만들기 · 12/23 · 연동: 지식그래프
 - [x] API-025 실패한 파일 다시 처리 · 12/24 · 상
-- [ ] API-023 자료 삭제 · 1/7 · 상 · 연동: 지식그래프, 초안·작업본 · **머지 전** `material/feat/delete`
+- [ ] API-023 자료 삭제 · 1/7 · 상 · 연동: 지식그래프, 초안·작업본 · **머지 전** `material/main`
 
 ### Google Drive
 - [ ] API-062 Google Drive 연결 시작 · 12/28 · 상
@@ -136,9 +136,9 @@
 
 ### 최신본
 - [x] IAPI-003 최신본 그룹 나누기 · 1/4
-- [x] JOB-04 최신본 고르기 · 1/4~1/5 · `LATEST_PICK_ENABLED=true`일 때만 실행된다. 실패한 작업 다시 시도는 API-026에서 만든다
+- [x] JOB-04 최신본 고르기 · 1/4~1/5 · `LATEST_PICK_ENABLED=true`일 때만 실행된다. 작업본이 있고 다시 확정할 값이 없으면 JOB-07을 등록한다(**머지 전** `material/fix/spec_261229`). 실패한 작업 다시 시도는 API-026에서 만든다
 - [x] API-027 최신본 확정 목록 · 1/5 · 중
-- [ ] API-028 최신본 확정 · 1/6~1/7 · 중 · 연동: 지식그래프 · **머지 전** `material/feat/latest_confirm`. 첫 확정은 JOB-05를 거쳐 JOB-06까지 이어진다. 남은 일: 다시 확정한 작업(`graph-update:reconfirm:`)을 JOB-05가 실행하고 JOB-07을 등록하기
+- [ ] API-028 최신본 확정 · 1/6~1/7 · 중 · 연동: 지식그래프 · **머지 전** `material/main`. 첫 확정은 JOB-05를 거쳐 JOB-06까지 이어진다. 남은 일: 다시 확정한 작업(`graph-update:reconfirm:`)을 JOB-05가 실행하고 JOB-07을 등록하기
 
 ## 초안·작업본
 
