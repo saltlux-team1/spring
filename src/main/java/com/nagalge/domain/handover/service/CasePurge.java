@@ -11,7 +11,7 @@ import org.springframework.transaction.annotation.Transactional;
 import java.time.OffsetDateTime;
 import java.util.List;
 
-// 종료가 확정된 건의 데이터를 지운다. 종료 작업(JOB-09)이 부르며, 이미 지운 건이면 아무것도 하지 않는다
+/** 종료가 확정된 건의 데이터를 지운다. 종료 작업(JOB-09)이 부르며, 이미 지운 건이면 아무것도 하지 않는다 */
 @Service
 @Transactional
 @RequiredArgsConstructor
@@ -25,17 +25,31 @@ public class CasePurge {
         handoverRepository.lockHandover(Long.parseLong(handoverId));
         Handover handover = handoverRepository.find(handoverId);
         if (handover == null) return;
-        if (!handover.closed() || !handover.company.id().equals(companyId))
+        if (!handover.closed() || !handover.company.id().equals(companyId)) {
             throw new IllegalStateException("종료되지 않았거나 회사가 다른 건은 지울 수 없음");
+        }
+
+        cleanRelatedData(handover, companyId, closeReason);
+        deleteHandover(handover);
+    }
+
+    private void cleanRelatedData(Handover handover, String companyId, String closeReason) {
+        String handoverId = handover.id();
         OffsetDateTime closedAt = handoverMetricRepository.findByHandoverId(handoverId).orElseThrow().getClosedAt();
-        for (var caseCleanup : caseCleanups)
-            caseCleanup.clean(new CaseCleanup.Closed(
-                    companyId, handoverId, closeReason, handover.opened, handover.approved, closedAt));
-        // 접근 권한이 수락한 초대를 가리키므로 권한 행을 먼저 지운 뒤 초대와 건을 지운다
+        var event = new CaseCleanup.Closed(
+                companyId, handoverId, closeReason, handover.opened, handover.approved, closedAt);
+
+        for (CaseCleanup caseCleanup : caseCleanups) {
+            caseCleanup.clean(event);
+        }
+    }
+
+    // 접근 권한이 수락한 초대를 가리키므로 권한 행을 먼저 지운 뒤 초대와 건을 지운다
+    private void deleteHandover(Handover handover) {
         handover.access.clear();
         handover.forgetInvitations();
         handoverRepository.flush();
-        invitationService.remove(handoverId);
+        invitationService.remove(handover.id());
         handoverRepository.delete(handover);
     }
 }

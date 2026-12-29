@@ -8,7 +8,7 @@ import java.time.Duration;
 import java.util.Optional;
 import java.util.UUID;
 
-// 건 종료 작업(jobs의 close, JOB-09). 건 하나에 작업 하나다
+/** 건 종료 작업(jobs의 close, JOB-09). 건 하나에 작업 하나다 */
 @Repository
 @RequiredArgsConstructor
 public class CloseJobRepository {
