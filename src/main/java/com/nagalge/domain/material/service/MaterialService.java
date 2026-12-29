@@ -120,7 +120,7 @@ public class MaterialService {
         );
     }
 
-    /** API-024 수집 끝내기: 자료와 후속 작업을 회차 단위로 접수한다 */
+    /** API-024 수집 끝내기: 자료와 후속 작업을 회차 단위로 접수하고, 끝내 실패한 그래프 정리(JOB-03)도 다시 접수한다 */
     public MaterialDto.FinishCollectionResponse finishCollection(String token, String handoverId, UUID key) {
         if (token == null) throw new BusinessException(UNAUTHENTICATED);
         long id = Sessions.parseId(handoverId);
@@ -273,7 +273,9 @@ public class MaterialService {
         UUID round = UUID.randomUUID();
         int queuedCount = handoverMaterialRepository.enqueuePending(companyId, handoverId, round);
         boolean hasCleanup = handoverMaterialRepository.enqueueGraphRebuild(companyId, handoverId, round) > 0;
-        if (queuedCount == 0 && !hasCleanup) throw new BusinessException(NOTHING_TO_PROCESS);
+        // 상태를 처리 중으로 바꾸는 것과 한 트랜잭션이라, 다시 접수만 되고 건이 실패로 남는 일이 없다
+        boolean hasRequeued = materialJobRepository.requeueFailedGraphBuilds(companyId, handoverId) > 0;
+        if (queuedCount == 0 && !hasCleanup && !hasRequeued) throw new BusinessException(NOTHING_TO_PROCESS);
         handover.materialStatus = PROCESSING;
 
         return new MaterialDto.FinishCollectionResponse(PROCESSING, queuedCount);

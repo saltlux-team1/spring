@@ -207,6 +207,27 @@ public class GraphPersistenceService {
                 .findFirst();
     }
 
+    /** 값이 같아도 다른 자료의 답변과 출처는 남도록 자료 ID로만 지운다. 이미 지운 자료면 아무것도 하지 않는다. */
+    public void deleteMaterialDrafts(Scope scope, List<String> materialIds) {
+        var parameters = scopeParameters(scope);
+        parameters.put("materialIds", materialIds);
+        driver.executableQuery("""
+                MATCH (node:DraftFact|Chunk {companyId: $companyId, handoverId: $handoverId})
+                WHERE node.materialId IN $materialIds
+                DETACH DELETE node
+                """).withParameters(parameters).execute();
+    }
+
+    public boolean hasMaterialDrafts(Scope scope, List<String> materialIds) {
+        var parameters = scopeParameters(scope);
+        parameters.put("materialIds", materialIds);
+        return driver.executableQuery("""
+                MATCH (node:DraftFact|Chunk {companyId: $companyId, handoverId: $handoverId})
+                WHERE node.materialId IN $materialIds
+                RETURN count(node) > 0 AS remaining
+                """).withParameters(parameters).execute().records().getFirst().get("remaining").asBoolean();
+    }
+
     private static Map<String, Object> scopeParameters(Scope scope) {
         var parameters = new HashMap<String, Object>();
         parameters.put("companyId", scope.companyId());
