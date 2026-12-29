@@ -1,5 +1,7 @@
 package com.nagalge.domain.document.service;
 
+import com.nagalge.domain.aicall.dto.AiCallDto.AiCall;
+import com.nagalge.domain.aicall.dto.AiCallDto.ToolCall;
 import com.nagalge.domain.document.repository.DraftJobRepository;
 import com.nagalge.domain.document.repository.DraftJobRepository.ClaimedDraftJob;
 import com.nagalge.domain.document.dto.DraftAiDto.DraftAnswer;
@@ -11,7 +13,9 @@ import org.springframework.boot.test.context.SpringBootTest;
 import org.springframework.jdbc.core.JdbcTemplate;
 import tools.jackson.databind.ObjectMapper;
 
+import java.math.BigDecimal;
 import java.time.Duration;
+import java.time.OffsetDateTime;
 import java.util.List;
 import java.util.Map;
 import java.util.UUID;
@@ -20,6 +24,8 @@ import static org.junit.jupiter.api.Assertions.*;
 
 @SpringBootTest
 class DraftResultVerificationTest {
+    private static final OffsetDateTime CALLED_AT = OffsetDateTime.parse("2026-12-29T13:00:00+09:00");
+
     @Autowired JdbcTemplate jdbc;
     @Autowired DraftJobRepository jobs;
     @Autowired DraftResultService results;
@@ -63,6 +69,8 @@ class DraftResultVerificationTest {
             assertEquals("running", jdbc.queryForObject("select status from jobs where id = ?",
                     String.class, job.id()));
             assertEquals(0, followupJobs(handover, round));
+            // 결과를 저장하지 못하면 AI 호출 기록도 함께 취소된다
+            assertEquals(0, savedToolCalls(handover));
 
             results.save(run(job, answer, new DraftAnswer("" + second, null, List.of())));
             assertEquals("succeeded", jdbc.queryForObject("select status from jobs where id = ?", String.class, job.id()));
@@ -74,6 +82,7 @@ class DraftResultVerificationTest {
                       and w.draft_content = '14:00' and w.content = '14:00' and w.source_type = 'material'
                     """, Integer.class, handover, chunk));
             assertEquals(1, followupJobs(handover, round));
+            assertEquals(1, savedToolCalls(handover));
         } finally {
             jdbc.update("delete from handovers where company_id = ?", company);
             jdbc.update("delete from members where company_id = ?", company);
@@ -88,6 +97,14 @@ class DraftResultVerificationTest {
                 """, Integer.class, handover, round);
     }
 
+    // 초안의 AI 호출에 연결되어 저장된 도구 호출 수
+    private int savedToolCalls(long handover) {
+        return jdbc.queryForObject("""
+                select count(*) from ai_calls c join ai_tool_calls t on t.ai_call_id = c.id
+                where c.handover_id = ? and c.purpose = 'draft' and c.message_id is null
+                """, Integer.class, handover);
+    }
+
     private long question(long company, long handover, int order) {
         return jdbc.queryForObject("""
                 insert into handover_questions
@@ -97,6 +114,19 @@ class DraftResultVerificationTest {
     }
 
     private DraftRun run(ClaimedDraftJob job, DraftAnswer... answers) {
-        return new DraftRun(job, new WrittenDraft("verification", List.of(answers), List.of(), List.of()));
+        return new DraftRun(
+                job,
+                new WrittenDraft("verification", List.of(answers), List.of(aiCall()), List.of(toolCall())));
+    }
+
+    private static AiCall aiCall() {
+        return new AiCall(
+                "c1", "draft", "model", "draft-1", "none", CALLED_AT, 1300, 90, 0, 0,
+                new BigDecimal("0.006"), null, 3200, "success", null, "trace");
+    }
+
+    private static ToolCall toolCall() {
+        return new ToolCall(
+                "c1", "verification", "find_evidence", "chunk:1", Map.of("limit", 20), "success", CALLED_AT);
     }
 }

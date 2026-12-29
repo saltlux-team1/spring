@@ -1,6 +1,7 @@
 package com.nagalge.domain.document.dto;
 
-import tools.jackson.databind.JsonNode;
+import com.nagalge.domain.aicall.dto.AiCallDto.AiCall;
+import com.nagalge.domain.aicall.dto.AiCallDto.ToolCall;
 
 import java.time.LocalDate;
 import java.util.List;
@@ -41,9 +42,15 @@ public class DraftAiDto {
     public record WrittenDraft(
             String conversationId,
             List<DraftAnswer> answers,
-            List<JsonNode> aiCalls,
-            List<JsonNode> toolCalls
-    ) {}
+            List<AiCall> aiCalls,
+            List<ToolCall> toolCalls
+    ) {
+        // AI 서버가 호출 기록을 빠뜨려도 결과는 저장할 수 있게 한다
+        public WrittenDraft {
+            aiCalls = aiCalls == null ? List.of() : aiCalls;
+            toolCalls = toolCalls == null ? List.of() : toolCalls;
+        }
+    }
 
     /** 문항 하나의 초안 */
     public record DraftAnswer(

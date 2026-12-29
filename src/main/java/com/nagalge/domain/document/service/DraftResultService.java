@@ -1,5 +1,6 @@
 package com.nagalge.domain.document.service;
 
+import com.nagalge.domain.aicall.repository.AiCallRepository;
 import com.nagalge.domain.document.dto.DraftAiDto.DraftAnswer;
 import com.nagalge.domain.document.dto.DraftAiDto.WrittenDraft;
 import com.nagalge.domain.document.entity.WorkItem;
@@ -28,8 +29,9 @@ public class DraftResultService {
     private final DraftJobRepository draftJobRepository;
     private final DraftItemRepository draftItemRepository;
     private final FollowupJobRepository followupJobRepository;
+    private final AiCallRepository aiCallRepository;
 
-    /** 문항별 초안을 저장하고 작업을 성공으로 마친다. 중간에 실패하면 전부 취소된다 */
+    /** 문항별 초안과 AI 호출 기록을 저장하고 작업을 성공으로 마친다. 중간에 실패하면 전부 취소된다 */
     @Transactional
     public void save(DraftRun run) {
         ClaimedDraftJob job = run.job();
@@ -47,6 +49,7 @@ public class DraftResultService {
 
         // 초안과 함께 저장되거나 함께 취소된다. 빈 필수 항목이 있는지는 보완질문작업을 실행할 때 확인한다
         followupJobRepository.enqueueForEmptyItems(job.companyId(), job.handoverId(), job.roundKey());
+        saveAiCalls(job, run.response());
     }
 
     // 작업을 등록한 뒤로 문항이 바뀌었으면 AI가 쓴 초안을 쓸 수 없다
@@ -93,6 +96,15 @@ public class DraftResultService {
                 throw staleResult();
             }
         }
+    }
+
+    private void saveAiCalls(ClaimedDraftJob job, WrittenDraft response) {
+        aiCallRepository.save(
+                job.companyId(),
+                job.handoverId(),
+                null,    // 베타봇 대화가 아니다
+                response.aiCalls(),
+                response.toolCalls());
     }
 
     // AI가 준 번호가 "007"이나 "-1"처럼 우리가 보낸 모양이 아니면 받지 않는다
