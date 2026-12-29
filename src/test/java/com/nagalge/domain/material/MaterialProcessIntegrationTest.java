@@ -14,7 +14,7 @@ import com.nagalge.domain.handover.service.HandoverService;
 import com.nagalge.domain.material.service.MaterialGraphExtractor;
 import com.nagalge.domain.material.service.MaterialProcessScheduler;
 import com.nagalge.domain.material.service.MaterialProcessWorker;
-import com.nagalge.domain.material.service.OriginalCleaner;
+import com.nagalge.domain.material.service.storage.OriginalCleaner;
 import com.nagalge.domain.notification.entity.Notification;
 import com.nagalge.domain.notification.service.MailSender;
 import com.nagalge.domain.notification.service.NotificationService;
