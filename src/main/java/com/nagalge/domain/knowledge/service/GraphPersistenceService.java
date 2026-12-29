@@ -12,6 +12,7 @@ import java.util.HexFormat;
 import java.util.List;
 import java.util.Map;
 import java.util.Objects;
+import java.util.Optional;
 import java.util.TreeMap;
 import java.util.stream.Collectors;
 
@@ -47,7 +48,7 @@ public class GraphPersistenceService {
         return saveDraft(request, response, material, false);
     }
 
-    SaveResult replaceMaterialDraft(GraphExtractionRequest request, GraphExtractionResponse response, MaterialSource material) {
+    public SaveResult replaceMaterialDraft(GraphExtractionRequest request, GraphExtractionResponse response, MaterialSource material) {
         return saveDraft(request, response, material, true);
     }
 
@@ -181,6 +182,29 @@ public class GraphPersistenceService {
                         ))
                 ))
                 .toList();
+    }
+
+    /** 작업본에 실제로 붙은 출처 안에서 자료 쪽 값에 대응하는 답변을 고른다. */
+    public Optional<String> findDraftComparison(
+            Scope scope, String questionId, String value, List<String> sourceChunkIds
+    ) {
+        var parameters = scopeParameters(scope);
+        parameters.put("questionId", questionId);
+        parameters.put("value", value);
+        parameters.put("sourceChunkIds", sourceChunkIds);
+        return driver.executableQuery("""
+                MATCH (fact:DraftFact {companyId: $companyId, handoverId: $handoverId,
+                                      questionId: $questionId, value: $value})
+                      -[:SUPPORTED_BY]->(chunk:Chunk {companyId: $companyId, handoverId: $handoverId})
+                WHERE chunk.materialId = fact.materialId
+                WITH fact, collect(DISTINCT chunk.chunkId) AS chunkIds
+                WHERE all(id IN chunkIds WHERE id IN $sourceChunkIds)
+                RETURN fact.factId AS factId
+                ORDER BY size(chunkIds) DESC, factId
+                LIMIT 1
+                """).withParameters(parameters).execute().records().stream()
+                .map(record -> record.get("factId").asString())
+                .findFirst();
     }
 
     private static Map<String, Object> scopeParameters(Scope scope) {

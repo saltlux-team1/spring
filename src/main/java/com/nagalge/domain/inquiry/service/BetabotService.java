@@ -4,6 +4,7 @@ import static com.nagalge.global.exception.ErrorCode.*;
 
 import com.nagalge.domain.account.entity.Member;
 import com.nagalge.domain.account.service.Sessions;
+import com.nagalge.domain.aicall.repository.AiCallRepository;
 import com.nagalge.domain.evidence.dto.EvidenceDto.EvidenceKind;
 import com.nagalge.domain.evidence.dto.EvidenceDto.EvidenceRef;
 import com.nagalge.domain.handover.entity.Handover;
@@ -15,7 +16,6 @@ import com.nagalge.domain.inquiry.dto.BetaAnswerDto.Turn;
 import com.nagalge.domain.inquiry.dto.BetabotDto.*;
 import com.nagalge.domain.inquiry.entity.BetabotEvidence;
 import com.nagalge.domain.inquiry.entity.BetabotMessage;
-import com.nagalge.domain.inquiry.repository.AiCallRepository;
 import com.nagalge.domain.inquiry.repository.BetabotMessageRepository;
 import com.nagalge.domain.inquiry.repository.BetabotMessageRepository.InquiryRow;
 import com.nagalge.domain.knowledge.service.ApprovedEvidenceService;
@@ -233,7 +233,13 @@ public class BetabotService {
 
         // AI 호출 기록이 답의 ID 를 참조하므로 답을 먼저 DB 에 넣는다
         betabotMessageRepository.saveAndFlush(message);
-        aiCallRepository.save(ready.companyId(), Sessions.parseId(handoverId), message.getId(), response);
+        aiCallRepository.save(
+                ready.companyId(),
+                Sessions.parseId(handoverId),
+                message.getId(),
+                response.aiCalls(),
+                response.toolCalls()
+        );
 
         List<Conflict> conflicts = answered
                 ? toConflicts(response.conflicts(), evidenceNumbers, allowed)

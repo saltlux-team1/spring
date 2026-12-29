@@ -17,6 +17,7 @@ import com.nagalge.domain.document.repository.WorkItemRepository;
 import com.nagalge.domain.document.repository.WorkItemRepository.SourceRow;
 import com.nagalge.domain.handover.entity.Handover;
 import com.nagalge.domain.handover.repository.HandoverRepository;
+import com.nagalge.domain.knowledge.repository.WorkEditGraphJobRepository;
 import com.nagalge.global.exception.BusinessException;
 import com.nagalge.global.exception.ErrorCode;
 import org.junit.jupiter.api.BeforeEach;
@@ -53,14 +54,15 @@ class WorkDocumentServiceTest {
     private static final OffsetDateTime NOW = OffsetDateTime.of(2026, 12, 20, 10, 0, 0, 0, ZoneOffset.ofHours(9));
 
     @Mock Sessions sessions;
-    @Mock HandoverRepository handovers;
-    @Mock WorkItemRepository workItems;
-    @Mock ApprovalRequestRepository approvalRequests;
-    @Mock WorkDocumentQueryRepository queries;
-    @Mock FollowupItemRepository followups;
-    @Mock AuditService audit;
+    @Mock HandoverRepository handoverRepository;
+    @Mock WorkItemRepository workItemRepository;
+    @Mock ApprovalRequestRepository approvalRequestRepository;
+    @Mock WorkDocumentQueryRepository workDocumentQueryRepository;
+    @Mock FollowupItemRepository followupItemRepository;
+    @Mock AuditService auditService;
+    @Mock WorkEditGraphJobRepository workEditGraphJobRepository;
 
-    @InjectMocks WorkDocumentService service;       // 위 가짜들을 넣어서 진짜 서비스를 만듦
+    @InjectMocks WorkDocumentService workDocumentService;       // 위 가짜들을 넣어서 진짜 서비스를 만듦
 
     @Mock Member member;
     @Mock Handover handover;
@@ -70,17 +72,17 @@ class WorkDocumentServiceTest {
     void setUp() {
         when(sessions.current(TOKEN)).thenReturn(member);
         when(sessions.now()).thenReturn(NOW);
-        when(handovers.find(HANDOVER_ID)).thenReturn(handover);
+        when(handoverRepository.find(HANDOVER_ID)).thenReturn(handover);
         when(handover.id()).thenReturn(HANDOVER_ID);
         when(handover.active(NOW)).thenReturn(true);
         when(handover.direct()).thenReturn(false);
         handover.status = "drafting";               // public 필드라 직접 넣음
 
-        when(queries.findQuestions(anyLong())).thenReturn(List.of());
-        when(queries.findLatestDraftStatus(anyLong())).thenReturn(Optional.empty());
-        when(workItems.findByHandoverId(anyLong())).thenReturn(List.of());
-        when(workItems.findSources(anyLong())).thenReturn(List.of());
-        when(approvalRequests.findFirstByHandoverIdAndStatusOrderByRequestNoDesc(anyLong(), eq("rejected")))
+        when(workDocumentQueryRepository.findQuestions(anyLong())).thenReturn(List.of());
+        when(workDocumentQueryRepository.findLatestDraftStatus(anyLong())).thenReturn(Optional.empty());
+        when(workItemRepository.findByHandoverId(anyLong())).thenReturn(List.of());
+        when(workItemRepository.findSources(anyLong())).thenReturn(List.of());
+        when(approvalRequestRepository.findFirstByHandoverIdAndStatusOrderByRequestNoDesc(anyLong(), eq("rejected")))
                 .thenReturn(Optional.empty());
     }
 
@@ -96,7 +98,7 @@ class WorkDocumentServiceTest {
     @Test
     @DisplayName("404: 건 없음")
     void notFound() {
-        when(handovers.find(HANDOVER_ID)).thenReturn(null);
+        when(handoverRepository.find(HANDOVER_ID)).thenReturn(null);
         assertError(NOT_FOUND);
     }
 
@@ -151,7 +153,7 @@ class WorkDocumentServiceTest {
     @DisplayName("200: 작성자 A′(재직 전임자)")
     void currentPredecessor() {
         role("active_predecessor");
-        assertThat(service.get(TOKEN, HANDOVER_ID)).isNotNull();
+        assertThat(workDocumentService.get(TOKEN, HANDOVER_ID)).isNotNull();
     }
 
     @Test
@@ -159,7 +161,7 @@ class WorkDocumentServiceTest {
     void supervisorAfterDirect() {
         role("supervisor");
         when(handover.direct()).thenReturn(true);
-        assertThat(service.get(TOKEN, HANDOVER_ID)).isNotNull();
+        assertThat(workDocumentService.get(TOKEN, HANDOVER_ID)).isNotNull();
     }
 
     @Test
@@ -168,9 +170,9 @@ class WorkDocumentServiceTest {
         role("supervisor");
         handover.status = "approval_pending";
 
-        WorkDocument result = service.get(TOKEN, HANDOVER_ID);
+        WorkDocument result = workDocumentService.get(TOKEN, HANDOVER_ID);
 
-        assertThat(result.isLocked()).isTrue();
+        assertThat(result.locked()).isTrue();
     }
 
     // ───────── 응답 조립 ─────────
@@ -183,14 +185,14 @@ class WorkDocumentServiceTest {
                 question(10L, 1, "업무 개요", 1, "담당 업무", true),
                 question(11L, 1, "업무 개요", 2, "참고 사항", false),
                 question(12L, 2, "정산", 1, "결제일", true));
-        when(queries.findQuestions(1L)).thenReturn(questions);
-        WorkDocument result = service.get(TOKEN, HANDOVER_ID);
+        when(workDocumentQueryRepository.findQuestions(1L)).thenReturn(questions);
+        WorkDocument result = workDocumentService.get(TOKEN, HANDOVER_ID);
 
-        assertThat(result.getSections()).isEmpty();
-        assertThat(result.getEmptyRequiredCount()).isEqualTo(2);
-        assertThat(result.getDraftStatus()).isEqualTo("not_started");
-        assertThat(result.isLocked()).isFalse();
-        assertThat(result.getLastRejection()).isNull();
+        assertThat(result.sections()).isEmpty();
+        assertThat(result.emptyRequiredCount()).isEqualTo(2);
+        assertThat(result.draftStatus()).isEqualTo("not_started");
+        assertThat(result.locked()).isFalse();
+        assertThat(result.lastRejection()).isNull();
     }
 
     @Test
@@ -208,30 +210,30 @@ class WorkDocumentServiceTest {
         List<SourceRow> sources = List.of(
                 source(101L, "업무분장.xlsx", "Sheet1!A3"),
                 source(101L, "메일.eml", "본문 2문단"));
-        when(queries.findQuestions(1L)).thenReturn(questions);
-        when(workItems.findByHandoverId(1L)).thenReturn(items);
-        when(workItems.findSources(1L)).thenReturn(sources);
-        when(queries.findLatestDraftStatus(1L)).thenReturn(Optional.of("succeeded"));
+        when(workDocumentQueryRepository.findQuestions(1L)).thenReturn(questions);
+        when(workItemRepository.findByHandoverId(1L)).thenReturn(items);
+        when(workItemRepository.findSources(1L)).thenReturn(sources);
+        when(workDocumentQueryRepository.findLatestDraftStatus(1L)).thenReturn(Optional.of("succeeded"));
 
-        WorkDocument result = service.get(TOKEN, HANDOVER_ID);
+        WorkDocument result = workDocumentService.get(TOKEN, HANDOVER_ID);
 
-        assertThat(result.getDraftStatus()).isEqualTo("ready");
-        assertThat(result.getEmptyRequiredCount()).isEqualTo(1);
-        assertThat(result.getSections()).extracting("name").containsExactly("업무 개요", "정산");
+        assertThat(result.draftStatus()).isEqualTo("ready");
+        assertThat(result.emptyRequiredCount()).isEqualTo(1);
+        assertThat(result.sections()).extracting("name").containsExactly("업무 개요", "정산");
 
-        Item first = result.getSections().get(0).getItems().get(0);
-        assertThat(first.getWorkItemId()).isEqualTo("101");
-        assertThat(first.getText()).isEqualTo("담당 업무");
-        assertThat(first.getSources()).extracting("fileName").containsExactly("업무분장.xlsx", "메일.eml");
+        Item first = result.sections().get(0).items().get(0);
+        assertThat(first.workItemId()).isEqualTo("101");
+        assertThat(first.text()).isEqualTo("담당 업무");
+        assertThat(first.sources()).extracting("fileName").containsExactly("업무분장.xlsx", "메일.eml");
     }
 
     @Test
     @DisplayName("초안 생성 중: jobs가 running이면 generating")
     void draftRunning() {
         role("predecessor");
-        when(queries.findLatestDraftStatus(1L)).thenReturn(Optional.of("running"));
+        when(workDocumentQueryRepository.findLatestDraftStatus(1L)).thenReturn(Optional.of("running"));
 
-        assertThat(service.get(TOKEN, HANDOVER_ID).getDraftStatus()).isEqualTo("generating");
+        assertThat(workDocumentService.get(TOKEN, HANDOVER_ID).draftStatus()).isEqualTo("generating");
     }
 
     @Test
@@ -242,13 +244,13 @@ class WorkDocumentServiceTest {
         ApprovalRequest rejected = mock(ApprovalRequest.class);
         when(rejected.getRejectReason()).thenReturn("거래처 연락처 빠짐");
         when(rejected.getDecidedAt()).thenReturn(rejectedAt);
-        when(approvalRequests.findFirstByHandoverIdAndStatusOrderByRequestNoDesc(1L, "rejected"))
+        when(approvalRequestRepository.findFirstByHandoverIdAndStatusOrderByRequestNoDesc(1L, "rejected"))
                 .thenReturn(Optional.of(rejected));
 
-        WorkDocument result = service.get(TOKEN, HANDOVER_ID);
+        WorkDocument result = workDocumentService.get(TOKEN, HANDOVER_ID);
 
-        assertThat(result.getLastRejection().getReason()).isEqualTo("거래처 연락처 빠짐");
-        assertThat(result.getLastRejection().getRejectedAt()).isEqualTo(rejectedAt);
+        assertThat(result.lastRejection().reason()).isEqualTo("거래처 연락처 빠짐");
+        assertThat(result.lastRejection().rejectedAt()).isEqualTo(rejectedAt);
     }
 
     // ───────── API-030 고치기: 오류 ─────────
@@ -256,7 +258,7 @@ class WorkDocumentServiceTest {
     @Test
     @DisplayName("고치기 401: 로그인 안 함")
     void updateUnauthenticated() {
-        assertThatThrownBy(() -> service.update(null, HANDOVER_ID, ITEM_ID, new UpdateItem("새 글", 4)))
+        assertThatThrownBy(() -> workDocumentService.update(null, HANDOVER_ID, ITEM_ID, new UpdateItem("새 글", 4)))
                 .extracting("errorCode").isEqualTo(UNAUTHENTICATED);
     }
 
@@ -265,7 +267,7 @@ class WorkDocumentServiceTest {
     void updateInvalidId() {
         role("predecessor");
         for (String[] ids : new String[][]{{"abc", ITEM_ID}, {HANDOVER_ID, "abc"}}) {
-            assertThatThrownBy(() -> service.update(TOKEN, ids[0], ids[1], new UpdateItem("새 글", 4)))
+            assertThatThrownBy(() -> workDocumentService.update(TOKEN, ids[0], ids[1], new UpdateItem("새 글", 4)))
                     .extracting("errorCode").isEqualTo(NOT_FOUND);
         }
     }
@@ -322,7 +324,7 @@ class WorkDocumentServiceTest {
     void updateUnknownItem() {
         role("predecessor");
         List<WorkItem> others = List.of(item(999L, 99L, "다른 항목"));
-        when(workItems.findByHandoverId(1L)).thenReturn(others);
+        when(workItemRepository.findByHandoverId(1L)).thenReturn(others);
         assertUpdateError(NOT_FOUND);
     }
 
@@ -332,7 +334,7 @@ class WorkDocumentServiceTest {
         WorkItem saved = savedItem("다른 창에서 쓴 글", "member");
         role("predecessor");
 
-        assertThatThrownBy(() -> service.update(TOKEN, HANDOVER_ID, ITEM_ID, new UpdateItem("늦은 글", 3)))
+        assertThatThrownBy(() -> workDocumentService.update(TOKEN, HANDOVER_ID, ITEM_ID, new UpdateItem("늦은 글", 3)))
                 .extracting("errorCode").isEqualTo(STALE_VERSION);
 
         assertThat(saved.getContent()).isEqualTo("다른 창에서 쓴 글");
@@ -347,24 +349,27 @@ class WorkDocumentServiceTest {
         WorkItem saved = savedItem("월말 정산", "material");
         role("predecessor");
 
-        UpdatedItem result = service.update(TOKEN, HANDOVER_ID, ITEM_ID, new UpdateItem("월말 정산과 대금 지급", 4));
+        UpdatedItem result = workDocumentService.update(TOKEN, HANDOVER_ID, ITEM_ID, new UpdateItem("월말 정산과 대금 지급", 4));
 
         assertThat(result.notice()).isNull();
-        assertThat(result.workItem().getContent()).isEqualTo("월말 정산과 대금 지급");
-        assertThat(result.workItem().getSourceType()).isEqualTo("member");
-        assertThat(result.workItem().getMaterialValue()).isEqualTo("월말 정산");
-        assertThat(result.workItem().getText()).isEqualTo("담당 업무");
+        assertThat(result.workItem().content()).isEqualTo("월말 정산과 대금 지급");
+        assertThat(result.workItem().sourceType()).isEqualTo("member");
+        assertThat(result.workItem().materialValue()).isEqualTo("월말 정산");
+        assertThat(result.workItem().text()).isEqualTo("담당 업무");
         assertThat(saved.getUpdatedBy()).isEqualTo(7L);
         assertThat(saved.getUpdatedAt()).isEqualTo(NOW);
 
         // 건을 회원보다 먼저 잠그고, 저장한 뒤 감사 기록을 남긴다
-        InOrder order = inOrder(handovers, sessions, workItems, followups, audit);
-        order.verify(handovers).lockHandover(1L);
+        InOrder order = inOrder(
+                handoverRepository, sessions, workItemRepository, followupItemRepository,
+                auditService, workEditGraphJobRepository);
+        order.verify(handoverRepository).lockHandover(1L);
         order.verify(sessions).current(TOKEN);
-        order.verify(workItems).saveAndFlush(saved);
-        order.verify(followups).markAnswered(5L, 1L, 10L, 7L, NOW);
-        order.verify(audit).record(member, "5", "edited", HANDOVER_ID, "work_item", ITEM_ID);
-        verify(workItems, never()).deleteSources(anyLong(), anyLong());
+        order.verify(workItemRepository).saveAndFlush(saved);
+        order.verify(followupItemRepository).markAnswered(5L, 1L, 10L, 7L, NOW);
+        order.verify(auditService).record(member, "5", "edited", HANDOVER_ID, "work_item", ITEM_ID);
+        order.verify(workEditGraphJobRepository).enqueue(5L, 1L, 101L, saved.getLockVersion());
+        verify(workItemRepository, never()).deleteSources(anyLong(), anyLong());
     }
 
     @Test
@@ -373,11 +378,11 @@ class WorkDocumentServiceTest {
         WorkItem saved = savedItem("월말 정산", "material");
         role("predecessor");
 
-        service.update(TOKEN, HANDOVER_ID, ITEM_ID, new UpdateItem("고친 글", 4));
-        service.update(TOKEN, HANDOVER_ID, ITEM_ID, new UpdateItem("또 고친 글", 4));
+        workDocumentService.update(TOKEN, HANDOVER_ID, ITEM_ID, new UpdateItem("고친 글", 4));
+        workDocumentService.update(TOKEN, HANDOVER_ID, ITEM_ID, new UpdateItem("또 고친 글", 4));
         assertThat(saved.getMaterialValue()).isEqualTo("월말 정산");
 
-        service.update(TOKEN, HANDOVER_ID, ITEM_ID, new UpdateItem("월말 정산", 4));
+        workDocumentService.update(TOKEN, HANDOVER_ID, ITEM_ID, new UpdateItem("월말 정산", 4));
         assertThat(saved.getMaterialValue()).isNull();
         assertThat(saved.getSourceType()).isEqualTo("member");
     }
@@ -388,14 +393,14 @@ class WorkDocumentServiceTest {
         savedItem("월말 정산", "material");
         role("predecessor");
 
-        Item result = service.update(TOKEN, HANDOVER_ID, ITEM_ID, new UpdateItem("  ", 4)).workItem();
+        Item result = workDocumentService.update(TOKEN, HANDOVER_ID, ITEM_ID, new UpdateItem("  ", 4)).workItem();
 
-        assertThat(result.getContent()).isEmpty();
-        assertThat(result.getSourceType()).isNull();
-        assertThat(result.getMaterialValue()).isNull();
-        verify(workItems).deleteSources(1L, 101L);
-        verify(followups, never()).markAnswered(anyLong(), anyLong(), anyLong(), anyLong(), any());
-        verify(audit).record(member, "5", "edited", HANDOVER_ID, "work_item", ITEM_ID);
+        assertThat(result.content()).isEmpty();
+        assertThat(result.sourceType()).isNull();
+        assertThat(result.materialValue()).isNull();
+        verify(workItemRepository).deleteSources(1L, 101L);
+        verify(followupItemRepository, never()).markAnswered(anyLong(), anyLong(), anyLong(), anyLong(), any());
+        verify(auditService).record(member, "5", "edited", HANDOVER_ID, "work_item", ITEM_ID);
     }
 
     @Test
@@ -404,10 +409,10 @@ class WorkDocumentServiceTest {
         savedItem("월말 정산", "member");
         role("predecessor");
 
-        UpdatedItem result = service.update(TOKEN, HANDOVER_ID, ITEM_ID, new UpdateItem("월말 정산", 3));
+        UpdatedItem result = workDocumentService.update(TOKEN, HANDOVER_ID, ITEM_ID, new UpdateItem("월말 정산", 3));
 
         assertThat(result.notice()).isEqualTo("already_done");
-        assertThat(result.workItem().getLockVersion()).isEqualTo(4);
+        assertThat(result.workItem().lockVersion()).isEqualTo(4);
         assertNothingSaved();
     }
 
@@ -418,11 +423,11 @@ class WorkDocumentServiceTest {
         role("supervisor");
         when(handover.direct()).thenReturn(true);
 
-        Item result = service.update(TOKEN, HANDOVER_ID, ITEM_ID, new UpdateItem("모름", 4)).workItem();
+        Item result = workDocumentService.update(TOKEN, HANDOVER_ID, ITEM_ID, new UpdateItem("모름", 4)).workItem();
 
-        assertThat(result.getContent()).isEqualTo("모름");
-        assertThat(result.getSourceType()).isEqualTo("member");
-        assertThat(result.getMaterialValue()).isNull();
+        assertThat(result.content()).isEqualTo("모름");
+        assertThat(result.sourceType()).isEqualTo("member");
+        assertThat(result.materialValue()).isNull();
     }
 
     // ───────── 도우미 ─────────
@@ -432,7 +437,7 @@ class WorkDocumentServiceTest {
     }
 
     private void assertUpdateError(ErrorCode code) {
-        assertThatThrownBy(() -> service.update(TOKEN, HANDOVER_ID, ITEM_ID, new UpdateItem("새 글", 4)))
+        assertThatThrownBy(() -> workDocumentService.update(TOKEN, HANDOVER_ID, ITEM_ID, new UpdateItem("새 글", 4)))
                 .isInstanceOf(BusinessException.class)
                 .extracting("errorCode")
                 .isEqualTo(code);
@@ -440,34 +445,34 @@ class WorkDocumentServiceTest {
     }
 
     private void assertNothingSaved() {
-        verify(workItems, never()).saveAndFlush(any());
-        verify(workItems, never()).deleteSources(anyLong(), anyLong());
-        verifyNoInteractions(followups, audit);
+        verify(workItemRepository, never()).saveAndFlush(any());
+        verify(workItemRepository, never()).deleteSources(anyLong(), anyLong());
+        verifyNoInteractions(followupItemRepository, auditService, workEditGraphJobRepository);
     }
 
     // 버전 4로 저장된 항목. edit()이 실제로 돌아야 해서 가짜가 아닌 진짜 엔티티를 쓴다
     private WorkItem savedItem(String content, String sourceType) {
-        WorkItem w = BeanUtils.instantiateClass(WorkItem.class);
-        ReflectionTestUtils.setField(w, "id", 101L);
-        ReflectionTestUtils.setField(w, "companyId", 5L);
-        ReflectionTestUtils.setField(w, "handoverId", 1L);
-        ReflectionTestUtils.setField(w, "questionId", 10L);
-        ReflectionTestUtils.setField(w, "content", content);
-        ReflectionTestUtils.setField(w, "sourceType", sourceType);
-        ReflectionTestUtils.setField(w, "lockVersion", 4);
-        when(workItems.findByIdAndHandoverId(101L, 1L)).thenReturn(Optional.of(w));
+        WorkItem workItem = BeanUtils.instantiateClass(WorkItem.class);
+        ReflectionTestUtils.setField(workItem, "id", 101L);
+        ReflectionTestUtils.setField(workItem, "companyId", 5L);
+        ReflectionTestUtils.setField(workItem, "handoverId", 1L);
+        ReflectionTestUtils.setField(workItem, "questionId", 10L);
+        ReflectionTestUtils.setField(workItem, "content", content);
+        ReflectionTestUtils.setField(workItem, "sourceType", sourceType);
+        ReflectionTestUtils.setField(workItem, "lockVersion", 4);
+        when(workItemRepository.findByIdAndHandoverId(101L, 1L)).thenReturn(Optional.of(workItem));
 
         List<QuestionRow> questions = List.of(question(10L, 1, "업무 개요", 1, "담당 업무", true));
-        when(queries.findQuestions(1L)).thenReturn(questions);
+        when(workDocumentQueryRepository.findQuestions(1L)).thenReturn(questions);
 
         member.company = mock(Member.Company.class);
         when(member.company.id()).thenReturn("5");
         when(member.id()).thenReturn("7");
-        return w;
+        return workItem;
     }
 
     private void assertError(ErrorCode code) {
-        assertThatThrownBy(() -> service.get(TOKEN, HANDOVER_ID))
+        assertThatThrownBy(() -> workDocumentService.get(TOKEN, HANDOVER_ID))
                 .isInstanceOf(BusinessException.class)
                 .extracting("errorCode")
                 .isEqualTo(code);
@@ -475,32 +480,32 @@ class WorkDocumentServiceTest {
 
     private QuestionRow question(Long id, int sectionOrder, String sectionName,
                                  int questionOrder, String text, boolean required) {
-        QuestionRow q = mock(QuestionRow.class);
-        when(q.getQuestionId()).thenReturn(id);
-        when(q.getSectionOrder()).thenReturn(sectionOrder);
-        when(q.getSectionName()).thenReturn(sectionName);
-        when(q.getQuestionOrder()).thenReturn(questionOrder);
-        when(q.getQuestionText()).thenReturn(text);
-        when(q.getRequired()).thenReturn(required);
-        return q;
+        QuestionRow question = mock(QuestionRow.class);
+        when(question.getQuestionId()).thenReturn(id);
+        when(question.getSectionOrder()).thenReturn(sectionOrder);
+        when(question.getSectionName()).thenReturn(sectionName);
+        when(question.getQuestionOrder()).thenReturn(questionOrder);
+        when(question.getQuestionText()).thenReturn(text);
+        when(question.getRequired()).thenReturn(required);
+        return question;
     }
 
     private WorkItem item(Long id, Long questionId, String content) {
-        WorkItem w = mock(WorkItem.class);
-        when(w.getId()).thenReturn(id);
-        when(w.getQuestionId()).thenReturn(questionId);
-        when(w.getContent()).thenReturn(content);
-        when(w.getSourceType()).thenReturn("material");
-        when(w.getUpdatedAt()).thenReturn(NOW);
-        return w;
+        WorkItem workItem = mock(WorkItem.class);
+        when(workItem.getId()).thenReturn(id);
+        when(workItem.getQuestionId()).thenReturn(questionId);
+        when(workItem.getContent()).thenReturn(content);
+        when(workItem.getSourceType()).thenReturn("material");
+        when(workItem.getUpdatedAt()).thenReturn(NOW);
+        return workItem;
     }
 
     private SourceRow source(Long workItemId, String fileName, String location) {
-        SourceRow s = mock(SourceRow.class);
-        when(s.getWorkItemId()).thenReturn(workItemId);
-        when(s.getFileName()).thenReturn(fileName);
-        when(s.getLocation()).thenReturn(location);
-        when(s.getFileDatedAt()).thenReturn(Instant.parse("2026-11-01T00:00:00Z"));
-        return s;
+        SourceRow source = mock(SourceRow.class);
+        when(source.getWorkItemId()).thenReturn(workItemId);
+        when(source.getFileName()).thenReturn(fileName);
+        when(source.getLocation()).thenReturn(location);
+        when(source.getFileDatedAt()).thenReturn(Instant.parse("2026-11-01T00:00:00Z"));
+        return source;
     }
 }

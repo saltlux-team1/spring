@@ -10,6 +10,7 @@ import java.time.Instant;
 import java.util.List;
 import java.util.Optional;
 
+/** 작업본 항목 (work_items)과 그 출처 (work_item_sources) */
 @Repository
 public interface WorkItemRepository extends JpaRepository<WorkItem, Long> {
     // 건의 작업본 항목 전부
@@ -65,6 +66,12 @@ public interface WorkItemRepository extends JpaRepository<WorkItem, Long> {
             order by s.work_item_id, m.file_name, c.location, s.chunk_id
             """, nativeQuery = true)
     List<CitedSourceRow> findCitedSources(long handoverId);
+
+    @Query(value = """
+            select distinct cast(chunk_id as text) from work_item_sources
+            where company_id = :companyId and handover_id = :handoverId and work_item_id = :workItemId
+            """, nativeQuery = true)
+    List<String> findSourceChunkIds(long companyId, long handoverId, long workItemId);
 
     // 글을 비운 항목의 출처를 모두 지움 (자료 파일과 조각은 그대로)
     @Modifying

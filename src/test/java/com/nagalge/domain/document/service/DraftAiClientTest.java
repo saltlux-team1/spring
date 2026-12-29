@@ -1,7 +1,7 @@
 package com.nagalge.domain.document.service;
 
-import com.nagalge.domain.document.service.DraftAiClient.DraftRequest;
-import com.nagalge.domain.document.service.DraftAiClient.Scope;
+import com.nagalge.domain.document.dto.DraftAiDto.WriteDraft;
+import com.nagalge.domain.document.dto.DraftAiDto.Scope;
 import com.nagalge.global.security.InternalServiceTokenFilter;
 import com.nagalge.global.security.RunScope;
 import com.nagalge.global.security.RunScopes;
@@ -44,7 +44,7 @@ class DraftAiClientTest {
         try {
             var client = new DraftAiClient("http://127.0.0.1:" + server.getAddress().getPort(),
                     "test-backend-token", Duration.ofSeconds(3), runScopes);
-            var request = new DraftRequest(new Scope("17", "42"), List.of(), List.of());
+            var request = new WriteDraft(new Scope("17", "42"), List.of(), List.of());
 
             var response = client.writeDraft(request, "draft-9-1");
             var scope = runScopes.verify(receivedToken.get());

@@ -2,10 +2,10 @@ package com.nagalge.domain.document.service;
 
 import com.nagalge.domain.document.repository.FollowupItemRepository;
 import com.nagalge.domain.document.repository.FollowupJobRepository;
-import com.nagalge.domain.document.service.FollowupAiClient.EmptyItem;
-import com.nagalge.domain.document.service.FollowupAiClient.FilledItem;
-import com.nagalge.domain.document.service.FollowupAiClient.FollowupRequest;
-import com.nagalge.domain.document.service.FollowupAiClient.FollowupResponse;
+import com.nagalge.domain.document.dto.FollowupAiDto.EmptyItem;
+import com.nagalge.domain.document.dto.FollowupAiDto.FilledItem;
+import com.nagalge.domain.document.dto.FollowupAiDto.PlanFollowups;
+import com.nagalge.domain.document.dto.FollowupAiDto.PlannedFollowups;
 import org.junit.jupiter.api.AfterEach;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
@@ -69,7 +69,7 @@ class FollowupJobWorkerTest {
 
         var run = worker.runNext(LEASE).orElseThrow();
 
-        FollowupRequest request = sentRequest();
+        PlanFollowups request = sentRequest();
         assertEquals(List.of("" + empty), request.emptyItems().stream().map(EmptyItem::workItemId).toList());
         assertNull(request.rejectionReason());
         assertTrue(request.filledItems().isEmpty());
@@ -97,7 +97,7 @@ class FollowupJobWorkerTest {
 
         assertTrue(worker.runNext(LEASE).isPresent());
 
-        FollowupRequest request = sentRequest();
+        PlanFollowups request = sentRequest();
         assertEquals("순서를 적어 주세요", request.rejectionReason());
         assertTrue(request.emptyItems().isEmpty());
         assertEquals(List.of("" + filled), request.filledItems().stream().map(FilledItem::workItemId).toList());
@@ -146,14 +146,14 @@ class FollowupJobWorkerTest {
         assertEquals("IAPI_005_HTTP_422", job("error_code"));
     }
 
-    private FollowupRequest sentRequest() {
-        var request = ArgumentCaptor.forClass(FollowupRequest.class);
+    private PlanFollowups sentRequest() {
+        var request = ArgumentCaptor.forClass(PlanFollowups.class);
         verify(ai).planFollowups(request.capture(), any());
         return request.getValue();
     }
 
-    private FollowupResponse response() {
-        return new FollowupResponse("verification", List.of(), List.of(), List.of());
+    private PlannedFollowups response() {
+        return new PlannedFollowups("verification", List.of(), List.of(), List.of());
     }
 
     private long item(int order, String name, boolean required, String content) {
