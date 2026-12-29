@@ -46,7 +46,8 @@ public class Handover {
     @OrderBy("id")
     private List<Invitation> invitations = new ArrayList<>();
 
-    public String status = "drafting", materialStatus = "collecting";
+    public String status = "drafting";
+    public String materialStatus = "collecting";
     @Column(name = "direct_write_at") private OffsetDateTime directWriteAt;
     @Column(name = "first_approved_at") public OffsetDateTime approved;
     @Column(name = "close_due_at") public OffsetDateTime due;
@@ -60,31 +61,32 @@ public class Handover {
         // 섹션 순서는 섹션 이름이 처음 나온 순서, 문항 순서는 섹션 안에서 매긴다
         var sections = new LinkedHashMap<String, Integer>();
         var counts = new HashMap<String, Integer>();
-        for (Question q : body.questions()) {
-            int section = sections.computeIfAbsent(q.sectionName(), name -> sections.size() + 1);
-            int order = counts.merge(q.sectionName(), 1, Integer::sum);
-            questions.add(new HandoverQuestion(this, section, order, q));
+        for (Question question : body.questions()) {
+            int section = sections.computeIfAbsent(question.sectionName(), name -> sections.size() + 1);
+            int order = counts.merge(question.sectionName(), 1, Integer::sum);
+            questions.add(new HandoverQuestion(this, section, order, question));
         }
         access.add(new HandoverAccess(this, owner, "supervisor", null));
     }
 
     public Member owner() {
         return access.stream()
-                .filter(a -> a.role.equals("supervisor"))
-                .map(a -> a.member)
+                .filter(memberAccess -> memberAccess.role.equals("supervisor"))
+                .map(memberAccess -> memberAccess.member)
                 .findFirst()
                 .orElseThrow();
     }
 
     private Invitation invitation(boolean successor) {
         return invitations.stream()
-                .filter(i -> i.role.equals("successor") == successor)
+                .filter(invitation -> invitation.role.equals("successor") == successor)
                 .findFirst()
                 .orElse(null);
     }
 
     public Create snapshot() {
-        Invitation writer = invitation(false), successor = invitation(true);
+        Invitation writer = invitation(false);
+        Invitation successor = invitation(true);
         return new Create(
                 formVersion == null ? null : formVersion.versionNo(),
                 questions.stream().map(HandoverQuestion::view).toList(),
@@ -125,12 +127,12 @@ public class Handover {
         return access.stream().filter(HandoverAccess::active).toList();
     }
 
-    public String role(Member m) {
-        if (m.ended() || m.company == null || !company.id().equals(m.company.id())) return null;
-        if (m.equals(owner()) && !m.has("supervisor")) return null;
+    public String role(Member member) {
+        if (member.ended() || member.company == null || !company.id().equals(member.company.id())) return null;
+        if (member.equals(owner()) && !member.has("supervisor")) return null;
         return current().stream()
-                .filter(a -> a.member.equals(m))
-                .map(a -> a.role)
+                .filter(memberAccess -> memberAccess.member.equals(member))
+                .map(memberAccess -> memberAccess.role)
                 .findFirst()
                 .orElse(null);
     }

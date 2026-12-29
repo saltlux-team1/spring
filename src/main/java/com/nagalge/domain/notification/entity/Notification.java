@@ -38,7 +38,8 @@ public class Notification {
     @Convert(converter = IdConverter.class) public String memberId;
     @Convert(converter = IdConverter.class) @Column(name = "handover_id") public String caseId;
     @Convert(converter = IdConverter.class) public String invitationId;
-    public String kind, email;
+    public String kind;
+    public String email;
     public OffsetDateTime sendAt;
     @Column(name = "close_due_at") public OffsetDateTime due;
     public OffsetDateTime readAt;

@@ -29,7 +29,8 @@ public class Invitation {
         return id.toString();
     }
 
-    public String email, role;
+    public String email;
+    public String role;
     @Convert(converter = IdConverter.class) @Column(name = "handover_id") public String caseId;
     @ManyToOne public Member.Company company;
     @ManyToOne @JoinColumn(name = "invited_by") public Member sender;

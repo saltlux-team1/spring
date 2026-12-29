@@ -22,15 +22,15 @@ public class HandoverQuestion {
 
     protected HandoverQuestion() {}
 
-    HandoverQuestion(Handover handover, int sectionOrder, int questionOrder, Question q) {
+    HandoverQuestion(Handover handover, int sectionOrder, int questionOrder, Question question) {
         this.companyId = handover.company.id();
         this.handover = handover;
-        this.sourceQuestionId = q.sourceQuestionId();
+        this.sourceQuestionId = question.sourceQuestionId();
         this.sectionOrder = sectionOrder;
-        this.sectionName = q.sectionName();
+        this.sectionName = question.sectionName();
         this.questionOrder = questionOrder;
-        this.questionText = q.text();
-        this.required = q.required();
+        this.questionText = question.text();
+        this.required = question.required();
     }
 
     Question view() {
