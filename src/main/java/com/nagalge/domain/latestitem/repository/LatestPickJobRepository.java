@@ -16,6 +16,8 @@ import java.util.UUID;
 @RequiredArgsConstructor
 public class LatestPickJobRepository {
     public static final int MAX_ATTEMPTS = 3;
+    public static final String SUCCEEDED = "succeeded";
+    public static final String FAILED = "failed";
 
     private final JdbcClient jdbcClient;
 
@@ -107,12 +109,25 @@ public class LatestPickJobRepository {
                 .single();
     }
 
+    // 가장 나중에 등록한 작업의 상태. 등록한 적이 없으면 비어 있다
+    public Optional<String> findLatestStatus(long companyId, long handoverId) {
+        return jdbcClient.sql("""
+                        select status from jobs
+                        where company_id = :companyId and handover_id = :handoverId and kind = 'latest_pick'
+                        order by id desc limit 1
+                        """)
+                .param("companyId", companyId)
+                .param("handoverId", handoverId)
+                .query(String.class)
+                .optional();
+    }
+
     public void succeed(LatestPickJob job) {
-        finish(job, "succeeded", null);
+        finish(job, SUCCEEDED, null);
     }
 
     public void fail(LatestPickJob job, String errorCode) {
-        finish(job, "failed", errorCode);
+        finish(job, FAILED, errorCode);
     }
 
     // 결과가 필요 없어진 작업을 실패로 보이지 않게 끝낸다. 이미 종료됐거나 넘어간 작업은 바꾸지 않는다
