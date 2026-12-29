@@ -3,6 +3,7 @@ package com.nagalge.domain.knowledge.service;
 import com.nagalge.domain.knowledge.dto.GraphExtractionRequest.Scope;
 import com.nagalge.domain.knowledge.repository.GraphRebuildJobRepository;
 import com.nagalge.domain.knowledge.repository.GraphRebuildJobRepository.GraphRebuildJob;
+import com.nagalge.domain.material.service.MaterialRoundService;
 import lombok.RequiredArgsConstructor;
 import lombok.extern.slf4j.Slf4j;
 import org.neo4j.driver.exceptions.Neo4jException;

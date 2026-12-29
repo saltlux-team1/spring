@@ -1,14 +1,17 @@
 package com.nagalge.domain.knowledge.service;
 
+import com.nagalge.domain.aicall.dto.AiCallDto.AiCall;
 import com.nagalge.domain.knowledge.dto.GraphExtractionRequest;
 import com.nagalge.domain.knowledge.dto.GraphExtractionRequest.Chunk;
 import com.nagalge.domain.knowledge.dto.GraphExtractionRequest.Question;
 import com.nagalge.domain.knowledge.dto.GraphExtractionRequest.Scope;
 import com.nagalge.domain.knowledge.dto.GraphExtractionResponse;
-import com.nagalge.domain.knowledge.repository.ChunkRepository;
-import com.nagalge.domain.knowledge.repository.ChunkRepository.AiCall;
-import com.nagalge.domain.knowledge.repository.MaterialJobRepository.MaterialJob;
 import com.nagalge.domain.knowledge.service.GraphPersistenceService.MaterialSource;
+import com.nagalge.domain.material.exception.MaterialProcessException;
+import com.nagalge.domain.material.repository.ChunkRepository;
+import com.nagalge.domain.material.repository.MaterialJobRepository.MaterialJob;
+import com.nagalge.domain.material.service.MaterialGraphExtractor;
+import com.nagalge.domain.material.service.MaterialRoundService;
 import com.nagalge.global.security.RunScopes;
 import org.springframework.beans.factory.annotation.Value;
 import org.springframework.boot.autoconfigure.condition.ConditionalOnProperty;
