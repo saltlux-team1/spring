@@ -67,11 +67,11 @@ class EvalRunJobIntegrationTest {
                         .header("Idempotency-Key", UUID.randomUUID()))
                 .andExpect(status().isCreated());
 
-        // 기본: 1위 조각이 정답 구간(4101, 120~155)과 겹치고, 채점은 4점
+        // 기본: 1위 조각이 정답 구간(4101, 120~155)과 겹치고 2위는 위치 없는 승인본 항목, 채점은 4점
         when(answers.answer(any(), any())).thenAnswer(inv -> {
             AnswerRequest req = inv.getArgument(1);
             return new Answer("답: " + req.question(),
-                    List.of(new Span("4101", 130, 140), new Span("1", 0, 10)), List.of(call("answer")));
+                    List.of(new Span("4101", 130, 140), new Span(null, null, null)), List.of(call("answer")));
         });
         when(grading.grade(any(), any())).thenReturn(new Grade(
                 List.of(new FactJudgement("required", "사실", "correct")), 4, List.of(call("grade"))));
@@ -129,6 +129,9 @@ class EvalRunJobIntegrationTest {
         RecordRequest sent = captor.getValue();
         assertThat(sent.recordId()).isEqualTo(run.get("langsmith_record_id"));
         assertThat(sent.items()).hasSize(200);
+        // 위치 없는 근거도 저장했다 읽어 순위 자리에 그대로 보낸다
+        assertThat(sent.items().getFirst().evidence())
+                .containsExactly(new Span("4101", 130, 140), new Span(null, null, null));
         assertThat(sent.modes()).extracting(ModeSummary::searchMode).containsExactly("graph", "vector");
         ModeSummary graph = sent.modes().getFirst();
         assertThat(graph.accuracy()).isEqualTo(0.8);

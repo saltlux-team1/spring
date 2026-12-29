@@ -17,9 +17,9 @@ public class EvalAiException extends RuntimeException {
         this.retryable = retryable;
     }
 
-    /** 아직 연결하지 않은 AI 서버 API (IAPI-007) */
+    /** 평가에 필요한 것이 아직 준비되지 않음 (지원하지 않는 검색 방식, 승인본 없음) */
     public static EvalAiException notConnected(String api) {
-        return new EvalAiException("AI_PROVIDER_UNCONFIGURED", true, false, api + " 미연결");
+        return new EvalAiException("AI_PROVIDER_UNCONFIGURED", true, false, api + " 준비 안 됨");
     }
 
     public String code() { return code; }
