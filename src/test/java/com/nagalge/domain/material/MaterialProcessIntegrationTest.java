@@ -327,8 +327,9 @@ class MaterialProcessIntegrationTest {
             retry(cookie, bad, key).andExpect(status().isAccepted())
                     .andExpect(jsonPath("$.materialStatus").value("processing"));
         retry(writer, bad, UUID.randomUUID()).andExpect(status().isAccepted());
+        // 키는 경로마다 따로 센다. 다른 파일에 같은 키를 쓰면 새 요청이라 파일 상태로 판단한다
         retry(cookie, good, key).andExpect(status().isConflict())
-                .andExpect(jsonPath("$.businessCode").value("IDEMPOTENCY_CONFLICT"));
+                .andExpect(jsonPath("$.businessCode").value("NOT_RETRYABLE"));
         assertEquals(1, count("jobs where kind = 'material_process' and target_id = ?", bad));
         assertEquals("processing", caseStatus());
 

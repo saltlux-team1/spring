@@ -355,6 +355,9 @@ class LatestItemIntegrationTest {
                 .content("{}").header("Idempotency-Key", UUID.randomUUID())), 422, "VALIDATION_FAILED");
         expectError(mvc.perform(post(path(handover) + "/confirm").cookie(writer).contentType("application/json")
                 .content("{\"selections\":[]}")), 422, "VALIDATION_FAILED");
+        // UUID로 읽히지만 형식이 틀린 키
+        expectError(mvc.perform(post(path(handover) + "/confirm").cookie(writer).contentType("application/json")
+                .content("{\"selections\":[]}").header("Idempotency-Key", "1-1-1-1-1")), 422, "VALIDATION_FAILED");
 
         assertNothingSaved();
     }

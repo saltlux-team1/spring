@@ -2,6 +2,7 @@ package com.nagalge.domain.latestitem.service;
 
 import com.nagalge.domain.aicall.dto.AiCallDto.AiCall;
 import com.nagalge.domain.aicall.repository.AiCallRepository;
+import com.nagalge.domain.document.repository.FollowupJobRepository;
 import com.nagalge.domain.handover.repository.HandoverRepository;
 import com.nagalge.domain.latestitem.repository.LatestItemRepository;
 import com.nagalge.domain.latestitem.repository.LatestItemRepository.Candidate;
@@ -29,6 +30,7 @@ public class LatestResultService {
     private final LatestPickJobRepository latestPickJobRepository;
     private final LatestItemRepository latestItemRepository;
     private final AiCallRepository aiCallRepository;
+    private final FollowupJobRepository followupJobRepository;
 
     @Value("${nagalge.latest.lease:3m}")
     private Duration lease;
@@ -65,6 +67,17 @@ public class LatestResultService {
         }
 
         latestPickJobRepository.succeed(job);
+        enqueueFollowup(job);
+    }
+
+    // 새 자료에 답이 있을 수 있어 작업본의 빈 항목을 다시 채운다 (ASK-001).
+    // 작업본이 없으면 첫 초안이, 다시 확정할 값이 있으면 확정과 그래프 반영이 끝난 뒤에 채운다
+    private void enqueueFollowup(LatestPickJob job) {
+        boolean ready = latestItemRepository.existsWorkItem(job.handoverId())
+                && !latestItemRepository.existsUnconfirmed(job.handoverId());
+        if (!ready) return;
+
+        followupJobRepository.enqueueForEmptyItems(job.companyId(), job.handoverId(), UUID.randomUUID());
     }
 
     // 새 결과마다 이어지는 이전 항목을 찾아 previousItems에서 꺼낸다.
