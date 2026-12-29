@@ -51,7 +51,7 @@ public enum ErrorCode {
     // 인수인계서 작성
     SELF_APPROVAL_FORBIDDEN(HttpStatus.FORBIDDEN, "자기가 쓴 인수인계서는 승인할 수 없어요."),
     APPROVAL_PENDING(HttpStatus.CONFLICT, "승인을 요청해 고칠 수 없어요. 고치려면 요청을 철회해 주세요."),
-    STALE_VERSION(HttpStatus.CONFLICT, "다른 사람이 먼저 고쳤어요. 최신 내용을 확인해 주세요."),
+    STALE_VERSION(HttpStatus.CONFLICT, "다른 창이나 기기에서 먼저 저장했어요. 최신 내용을 확인해 주세요."),
     ALREADY_CHANGED(HttpStatus.CONFLICT, "이미 상태가 바뀌었습니다."),
     DRAFT_VIEW_CLOSED(HttpStatus.CONFLICT, "최신 승인본에서 확인해 주세요."),
     NOT_PUBLISHED(HttpStatus.CONFLICT, "인수인계서가 아직 공개되지 않았어요. 공개되면 알려 드려요."),
