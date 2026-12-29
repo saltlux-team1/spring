@@ -29,6 +29,7 @@ import com.nagalge.domain.knowledge.service.GraphPersistenceService.MaterialSour
 import com.nagalge.domain.knowledge.service.GraphPersistenceService.RejectedFact;
 import com.nagalge.domain.knowledge.service.GraphPersistenceService.Rejection;
 import com.nagalge.domain.knowledge.service.GraphPersistenceService.Source;
+import com.nagalge.global.security.RunScopes;
 import com.sun.net.httpserver.HttpServer;
 import org.junit.jupiter.api.AfterAll;
 import org.junit.jupiter.api.AfterEach;
@@ -214,6 +215,46 @@ class GraphPersistenceIntegrationTest {
         } finally {
             server.stop(0);
         }
+    }
+
+    @Test
+    @EnabledIfEnvironmentVariable(named = "GRAPH_EXTRACTION_TEST_URL", matches = ".+")
+    void extractsFixtureThroughFastApiAndReadsTheDraftFromNeo4j() {
+        var fixtureRequest = new GraphExtractionRequest(request.scope(), request.materialId(),
+                List.of(new Chunk("7002", "주요 거래처 단가: 1,200원", "2행"),
+                        new Chunk("7003", "주요 거래처 단가: 1,200원\n정산 주기: 매월 말일", "5행")),
+                List.of(new Question("801", "거래처", "주요 거래처 단가", true),
+                        new Question("802", "정산", "정산 주기", true),
+                        new Question("803", null, "담당자", true)));
+        var uri = URI.create(System.getenv("GRAPH_EXTRACTION_TEST_URL"));
+        var token = Objects.requireNonNull(System.getenv("BACKEND_SERVICE_TOKEN"));
+        var scopes = new RunScopes("evidence-test-key",
+                Objects.requireNonNull(System.getenv("GRAPH_EXTRACTION_SCOPE_SECRET")));
+        var extraction = new GraphExtractionService(graph);
+        for (int attempt = 0; attempt < 2; attempt++) {
+            String runScope = scopes.forGraphExtraction(companyId, request.scope().handoverId(), request.materialId());
+            var result = extraction.extractAndSaveDraft(uri, token, runScope, "kg001-smoke", fixtureRequest, MATERIAL);
+            assertEquals(2, result.saved().savedFactCount());
+            assertTrue(result.saved().rejectedFacts().isEmpty());
+            assertTrue(result.aiCalls().isEmpty());
+        }
+
+        var facts = graph.findDraft(request.scope());
+        assertEquals(List.of("801", "802"), facts.stream().map(GraphPersistenceService.DraftFact::questionId).toList());
+        assertEquals("1,200원", facts.getFirst().value());
+        assertEquals("매월 말일", facts.getLast().value());
+        assertEquals(List.of(
+                new Source("7002", "단가표.xlsx", "2행", "2026-11-03", "material"),
+                new Source("7003", "단가표.xlsx", "5행", "2026-11-03", "material")
+        ), facts.getFirst().sources());
+        assertEquals(List.of("7003"), facts.getLast().sources().stream().map(Source::chunkId).toList());
+        assertEquals(List.of(2, 2, 3), counts(request.scope()));
+
+        String wrongScope = scopes.forGraphExtraction(companyId, request.scope().handoverId(), "9999");
+        var failure = assertThrows(RestClientResponseException.class, () ->
+                extraction.extractAndSaveDraft(uri, token, wrongScope, "kg001-smoke", fixtureRequest, MATERIAL));
+        assertEquals(403, failure.getStatusCode().value());
+        assertEquals(List.of(2, 2, 3), counts(request.scope()));
     }
 
     @Test

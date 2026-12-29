@@ -18,6 +18,8 @@ public class ChunkRepository {
 
     public record SavedChunk(long id, String content) {}
 
+    public record GraphChunk(long id, String content, String location) {}
+
     public record AiCall(String callRef, String purpose, String model, String promptVersion, String reasoningSetting,
                          OffsetDateTime sentAt, int inputTokens, int outputTokens, int cacheReadTokens,
                          int cacheWriteTokens, BigDecimal costUsd, Integer firstTokenMs, Integer totalMs,
@@ -61,6 +63,19 @@ public class ChunkRepository {
                 .param("materialId", materialId)
                 .param("limit", limit)
                 .query(SavedChunk.class)
+                .list();
+    }
+
+    public List<GraphChunk> findForGraph(long companyId, long handoverId, long materialId) {
+        return jdbc.sql("""
+                        select id, content, location from chunks
+                        where company_id = :companyId and handover_id = :handoverId and material_id = :materialId
+                        order by chunk_no
+                        """)
+                .param("companyId", companyId)
+                .param("handoverId", handoverId)
+                .param("materialId", materialId)
+                .query(GraphChunk.class)
                 .list();
     }
 

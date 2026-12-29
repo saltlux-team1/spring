@@ -7,6 +7,7 @@ import com.nagalge.domain.knowledge.repository.HandoverMaterialRepository;
 import com.nagalge.domain.knowledge.repository.MaterialJobRepository;
 import com.nagalge.domain.knowledge.repository.MaterialJobRepository.MaterialJob;
 import com.nagalge.domain.knowledge.service.ExtractedText.Segment;
+import com.nagalge.domain.knowledge.service.GraphPersistenceService.MaterialSource;
 import com.nagalge.domain.knowledge.service.MaterialRoundService.StoppedException;
 import lombok.RequiredArgsConstructor;
 import lombok.extern.slf4j.Slf4j;
@@ -118,7 +119,9 @@ public class MaterialProcessWorker {
         MaterialGraphExtractor graphExtractor = graph.getIfAvailable();
         if (graphExtractor != null && !masked.isEmpty()) {
             round.stage(job, "graph_extracting");
-            graphExtractor.extract(job.companyId(), job.handoverId(), job.materialId());
+            var fileDate = extracted.datedAt() != null ? extracted.datedAt() : material.getFileDatedAt();
+            graphExtractor.extract(job, new MaterialSource(
+                    material.getFileName(), fileDate == null ? null : fileDate.toLocalDate()));
         }
         round.succeed(job, extracted.datedAt(), graphExtractor != null);
         originals.clean(job.materialId());
@@ -157,13 +160,13 @@ public class MaterialProcessWorker {
     // 보낸 조각마다 3072차원 벡터가 하나씩 왔는지 확인한다
     private static Map<Long, String> vectors(List<SavedChunk> batch, EmbeddingClient.Response response) {
         var vectors = new LinkedHashMap<Long, String>();
-        if (response.vectors().size() != batch.size()) throw EmbeddingClient.invalidOutput();
+        if (response.vectors().size() != batch.size()) throw MaterialProcessException.invalidAiOutput();
         for (int i = 0; i < batch.size(); i++) {
             var given = response.vectors().get(i);
             if (!Long.toString(batch.get(i).id()).equals(given.ref()) || given.vector() == null
                     || given.vector().length != DIMENSION)
-                throw EmbeddingClient.invalidOutput();
-            for (float value : given.vector()) if (!Float.isFinite(value)) throw EmbeddingClient.invalidOutput();
+                throw MaterialProcessException.invalidAiOutput();
+            for (float value : given.vector()) if (!Float.isFinite(value)) throw MaterialProcessException.invalidAiOutput();
             vectors.put(batch.get(i).id(), Arrays.toString(given.vector()));
         }
         return vectors;

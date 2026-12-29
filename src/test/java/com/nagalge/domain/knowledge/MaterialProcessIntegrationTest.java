@@ -85,7 +85,7 @@ class MaterialProcessIntegrationTest {
         registry.add("nagalge.material.delete-originals", () -> "true");
         registry.add("nagalge.storage.dir", () -> DIR.resolve("materials").toString());
         // 받은 파일의 내용을 그대로 kordoc 결과로 내보낸다
-        registry.add("nagalge.kordoc.node", () -> "/bin/sh");
+        registry.add("nagalge.kordoc.node", () -> System.getenv().getOrDefault("TEST_KORDOC_SHELL", "/bin/sh"));
         registry.add("nagalge.kordoc.cli", () -> DIR.resolve("kordoc.sh").toString());
     }
 
@@ -279,7 +279,7 @@ class MaterialProcessIntegrationTest {
         // 가리기 전 글은 밖으로 나가지 않는다. 글자가 없는 파일은 AI 서버를 부르지 않는다
         assertEquals(2, SENT.size());
         assertFalse(SENT.toString().contains("010-1234-5678") || SENT.toString().contains("kim@hanbit"));
-        verify(graph, times(2)).extract(anyLong(), eq(id), anyLong());
+        verify(graph, times(2)).extract(argThat(job -> job.handoverId() == id), any());
         mvc.perform(get(path + "/materials").cookie(writer))
                 .andExpect(jsonPath("$.materialStatus").value("completed"))
                 .andExpect(jsonPath("$.items[0].originalDeleted").value(true));
