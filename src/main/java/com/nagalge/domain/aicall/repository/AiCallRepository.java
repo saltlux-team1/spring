@@ -1,6 +1,7 @@
-package com.nagalge.domain.inquiry.repository;
+package com.nagalge.domain.aicall.repository;
 
-import com.nagalge.domain.inquiry.dto.BetaAnswerDto.*;
+import com.nagalge.domain.aicall.dto.AiCallDto.AiCall;
+import com.nagalge.domain.aicall.dto.AiCallDto.ToolCall;
 import org.springframework.jdbc.core.simple.JdbcClient;
 import org.springframework.stereotype.Repository;
 import tools.jackson.databind.ObjectMapper;
@@ -10,7 +11,7 @@ import java.util.List;
 import java.util.Map;
 import java.util.UUID;
 
-/** AI 호출 기록 (TBL-030)과 도구 호출 기록 (TBL-031). 쌓기만 한다 */
+/** AI 호출 기록 (TBL-030)과 도구 호출 기록 (TBL-031). AI 서버를 부르는 모든 기능이 같이 쓰고, 쌓기만 한다 */
 @Repository
 public class AiCallRepository {
     private final JdbcClient jdbcClient;
@@ -21,11 +22,24 @@ public class AiCallRepository {
         this.objectMapper = objectMapper;
     }
 
-    /** AI 서버를 한 번 부른 뒤 받은 기록을 모두 저장한다. 답과 같은 트랜잭션에서 불러야 답만 남는 일이 없다 */
-    public void save(Long companyId, Long handoverId, Long messageId, CreatedAnswer response) {
+    /**
+     * AI 서버를 한 번 부르고 받은 기록을 모두 저장한다.
+     * 결과를 저장하는 트랜잭션 안에서 불러야 결과만 남고 기록이 빠지는 일이 없다.
+     *
+     * @param messageId 이 호출로 답한 베타봇 대화. 베타봇이 아니면 null
+     * @param aiCalls   모델 호출 기록. 없으면 빈 목록
+     * @param toolCalls 도구 호출 기록. 없으면 빈 목록
+     */
+    public void save(
+            Long companyId,
+            Long handoverId,
+            Long messageId,
+            List<AiCall> aiCalls,
+            List<ToolCall> toolCalls
+    ) {
         // 도구 호출은 자기를 부른 AI 호출의 ID 가 필요해 AI 호출을 먼저 저장한다
-        Map<String, Long> aiCallIds = saveAiCalls(companyId, handoverId, messageId, response.aiCalls());
-        saveToolCalls(companyId, handoverId, aiCallIds, response.toolCalls());
+        Map<String, Long> aiCallIds = saveAiCalls(companyId, handoverId, messageId, aiCalls);
+        saveToolCalls(companyId, handoverId, aiCallIds, toolCalls);
     }
 
     /* 저장한 행의 ID 를 callRef 로 찾을 수 있게 돌려준다 */

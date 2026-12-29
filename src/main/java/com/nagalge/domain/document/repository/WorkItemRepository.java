@@ -66,6 +66,12 @@ public interface WorkItemRepository extends JpaRepository<WorkItem, Long> {
             """, nativeQuery = true)
     List<CitedSourceRow> findCitedSources(long handoverId);
 
+    @Query(value = """
+            select distinct cast(chunk_id as text) from work_item_sources
+            where company_id = :companyId and handover_id = :handoverId and work_item_id = :workItemId
+            """, nativeQuery = true)
+    List<String> findSourceChunkIds(long companyId, long handoverId, long workItemId);
+
     // 글을 비운 항목의 출처를 모두 지움 (자료 파일과 조각은 그대로)
     @Modifying
     @Query(value = """

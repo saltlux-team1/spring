@@ -13,6 +13,7 @@ import com.nagalge.domain.document.repository.WorkItemRepository;
 import com.nagalge.domain.document.repository.WorkItemRepository.SourceRow;
 import com.nagalge.domain.handover.entity.Handover;
 import com.nagalge.domain.handover.repository.HandoverRepository;
+import com.nagalge.domain.knowledge.repository.WorkEditGraphJobRepository;
 import com.nagalge.global.exception.BusinessException;
 import com.nagalge.global.exception.ErrorCode;
 import lombok.RequiredArgsConstructor;
@@ -48,6 +49,7 @@ public class WorkDocumentService {
     private final WorkDocumentQueryRepository queries;
     private final FollowupItemRepository followups;
     private final AuditService audit;
+    private final WorkEditGraphJobRepository workEditGraphJobRepository;
 
     public WorkDocument get(String token, String handoverId) {
         Member m = sessions.current(token);          // 로그인 안 함 -> 401
@@ -130,6 +132,9 @@ public class WorkDocumentService {
 
         // 글 내용은 남기지 않는다. 기록에 실패하면 위 저장도 모두 취소된다
         audit.record(m, m.company.id(), "edited", h.id(), "work_item", workItemId);
+
+        // 작업본 저장이 취소되면 그래프 작업도 함께 취소된다.
+        workEditGraphJobRepository.enqueue(w.getCompanyId(), id, w.getId(), w.getLockVersion());
 
         return new UpdatedItem(findItem(id, w), null);
     }
