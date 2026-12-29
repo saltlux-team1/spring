@@ -3,7 +3,6 @@ package com.nagalge.domain.handover.service;
 import com.nagalge.domain.handover.repository.CloseJobRepository;
 import com.nagalge.domain.handover.repository.CloseJobRepository.CloseJob;
 
-import lombok.RequiredArgsConstructor;
 import lombok.extern.slf4j.Slf4j;
 import org.neo4j.driver.exceptions.Neo4jException;
 import org.springframework.beans.factory.annotation.Value;
@@ -15,18 +14,38 @@ import java.time.Duration;
 // 작업 행은 건과 함께 지워지므로 성공 상태를 따로 남기지 않는다
 @Slf4j
 @Component
-@RequiredArgsConstructor
 public class CloseJobWorker {
     // LangSmith는 총 3회까지만 시도한다. 나머지 삭제는 끝날 때까지 다시 한다
     static final int MAX_TRACE_ATTEMPTS = 3;
 
+    // jobs.payload의 traces 값. LangSmith 단계가 어떻게 끝났는지 남긴다
+    private static final String TRACES_DELETED = "deleted";
+    private static final String TRACES_FAILED = "failed";
+
+    private static final String GRAPH_STORE_UNAVAILABLE = "GRAPH_STORE_UNAVAILABLE";
+    private static final String STORAGE_UNAVAILABLE = "STORAGE_UNAVAILABLE";
+
+    private static final Duration FIRST_RETRY_DELAY = Duration.ofSeconds(30);
+    private static final Duration SECOND_RETRY_DELAY = Duration.ofMinutes(2);
+    private static final Duration LATER_RETRY_DELAY = Duration.ofMinutes(10);
+
     private final CloseJobRepository closeJobRepository;
     private final TraceDeletionClient traceDeletionClient;
     private final CasePurge casePurge;
+    private final Duration lease;
 
-    // LangSmith 응답 제한(60초)보다 길어야 한다
-    @Value("${nagalge.close.lease:5m}")
-    private Duration lease;
+    /** lease(맡은 시간)는 LangSmith 응답 제한(60초)보다 길어야 한다 */
+    public CloseJobWorker(
+            CloseJobRepository closeJobRepository,
+            TraceDeletionClient traceDeletionClient,
+            CasePurge casePurge,
+            @Value("${nagalge.close.lease:5m}") Duration lease
+    ) {
+        this.closeJobRepository = closeJobRepository;
+        this.traceDeletionClient = traceDeletionClient;
+        this.casePurge = casePurge;
+        this.lease = lease;
+    }
 
     // 건 하나를 지운다. 지울 건이 없으면 false
     public boolean runNext() {
@@ -49,7 +68,7 @@ public class CloseJobWorker {
     // 다음 단계로 넘어가도 되면 true
     private boolean deleteTraces(CloseJob job) {
         String traceId = "close-" + job.id() + "-" + job.attempts();
-        String result = "deleted";
+        String result = TRACES_DELETED;
         try {
             int count = traceDeletionClient.delete(Long.toString(job.companyId()), Long.toString(job.handoverId()), traceId);
             log.info("LangSmith 기록 삭제를 접수했어요: handoverId={}, count={}", job.handoverId(), count);
@@ -61,7 +80,7 @@ public class CloseJobWorker {
             // 운영자가 이 번호들로 남은 기록을 찾아 지운다 (DEC-019)
             log.error("LangSmith 기록을 지우지 못했어요. 직접 지워 주세요: companyId={}, handoverId={}, traceId={}, code={}",
                     job.companyId(), job.handoverId(), traceId, e.code());
-            result = "failed";
+            result = TRACES_FAILED;
         }
         if (closeJobRepository.finishTraces(job, result, lease)) return true;
         log.info("다른 서버가 종료 작업을 이어받았어요: handoverId={}", job.handoverId());
@@ -86,12 +105,12 @@ public class CloseJobWorker {
 
     // 30초, 2분, 그다음부터 10분
     static Duration toRetryDelay(int attempts) {
-        return attempts <= 1 ? Duration.ofSeconds(30) : attempts == 2 ? Duration.ofMinutes(2) : Duration.ofMinutes(10);
+        return attempts <= 1 ? FIRST_RETRY_DELAY : attempts == 2 ? SECOND_RETRY_DELAY : LATER_RETRY_DELAY;
     }
 
     private static String toErrorCode(Throwable e) {
         for (Throwable cause = e; cause != null; cause = cause.getCause())
-            if (cause instanceof Neo4jException) return "GRAPH_STORE_UNAVAILABLE";
-        return "STORAGE_UNAVAILABLE";
+            if (cause instanceof Neo4jException) return GRAPH_STORE_UNAVAILABLE;
+        return STORAGE_UNAVAILABLE;
     }
 }

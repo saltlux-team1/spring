@@ -1,5 +1,6 @@
 package com.nagalge.domain.handover.service;
 
+import com.nagalge.domain.handover.dto.TraceDeletionDto.*;
 import com.nagalge.global.security.InternalServiceTokenFilter;
 import com.nagalge.global.security.RunScopes;
 
@@ -19,16 +20,14 @@ import java.time.Duration;
 // IAPI-011 닫힌 건의 LangSmith 기록 삭제. 반복해서 불러도 남은 기록만 지운다
 @Component
 public class TraceDeletionClient {
+    private static final String TRACE_DELETIONS_URI = "/internal/v1/trace-deletions";
+    private static final String TRACE_ID_HEADER = "X-Trace-Id";
+    private static final Duration CONNECT_TIMEOUT = Duration.ofSeconds(3);
+
     private final RestClient restClient;
     private final String serviceToken;
     private final RunScopes runScopes;
     private final ObjectMapper objectMapper;
-
-    private record Scope(String companyId, String handoverId) {}
-
-    private record Request(Scope scope) {}
-
-    private record Response(Integer deletedCount) {}
 
     public TraceDeletionClient(@Value("${nagalge.ai.base-url}") String baseUrl,
                                @Value("${nagalge.internal.backend-service-token}") String serviceToken,
@@ -39,7 +38,7 @@ public class TraceDeletionClient {
         this.objectMapper = objectMapper;
         HttpClient httpClient = HttpClient.newBuilder()
                 .version(HttpClient.Version.HTTP_1_1)
-                .connectTimeout(Duration.ofSeconds(3))
+                .connectTimeout(CONNECT_TIMEOUT)
                 .build();
         JdkClientHttpRequestFactory requestFactory = new JdkClientHttpRequestFactory(httpClient);
         requestFactory.setReadTimeout(readTimeout);
@@ -51,17 +50,17 @@ public class TraceDeletionClient {
         // 토큰이 없어도 건 데이터 삭제는 계속해야 하므로 서버를 켤 때가 아니라 여기서 실패한다
         if (serviceToken.isBlank()) throw new TraceDeletionException("SERVICE_UNAUTHORIZED", false, null);
         try {
-            Response body = restClient.post()
-                    .uri("/internal/v1/trace-deletions")
+            DeletedTraces body = restClient.post()
+                    .uri(TRACE_DELETIONS_URI)
                     .contentType(MediaType.APPLICATION_JSON)
                     .accept(MediaType.APPLICATION_JSON)
                     .headers(headers -> headers.setBearerAuth(serviceToken))
                     .header(InternalServiceTokenFilter.RUN_SCOPE_HEADER,
                             runScopes.forTraceDeletion(companyId, handoverId, traceId))
-                    .header("X-Trace-Id", traceId)
-                    .body(new Request(new Scope(companyId, handoverId)))
+                    .header(TRACE_ID_HEADER, traceId)
+                    .body(new DeleteTraces(new Scope(companyId, handoverId)))
                     .retrieve()
-                    .body(Response.class);
+                    .body(DeletedTraces.class);
             if (body == null || body.deletedCount() == null)
                 throw new TraceDeletionException("AI_OUTPUT_INVALID", true, null);
             return body.deletedCount();

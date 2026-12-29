@@ -15,6 +15,9 @@ import org.hibernate.annotations.DynamicUpdate;
 @DynamicUpdate
 @Table(name = "handovers")
 public class Handover {
+    /** 종료가 확정돼 삭제를 기다리는 상태 (JOB-09) */
+    public static final String CLOSED = "closed";
+
     @Id @GeneratedValue(strategy = GenerationType.IDENTITY)
     private Long id;
 
@@ -108,12 +111,12 @@ public class Handover {
 
     // 종료가 확정돼 삭제를 기다리는 건 (JOB-09)
     public boolean closed() {
-        return status.equals("closed");
+        return status.equals(CLOSED);
     }
 
     // 행은 삭제 작업이 끝날 때까지 남는다. 같은 생성 요청 키를 다시 쓸 수 있게 키를 비켜 준다
     public void close() {
-        status = "closed";
+        status = CLOSED;
         requestKey = UUID.randomUUID();
     }
 

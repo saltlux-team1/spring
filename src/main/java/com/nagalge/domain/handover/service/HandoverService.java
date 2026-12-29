@@ -338,7 +338,7 @@ public class HandoverService implements CaseAccess {
         if (audit.wasDeleted(m, id, key)) return;
         Handover h = owned(id, m);
         if (h.approved != null) throw new BusinessException(ALREADY_APPROVED);
-        close(h, m, "before_approval", key);
+        close(h, m, CloseJobRepository.BEFORE_APPROVAL, key);
     }
 
     // 직접 작성에서 기존 작성자의 회원 행을 수정하므로 건을 회원 행보다 먼저 잠근다.
@@ -376,7 +376,8 @@ public class HandoverService implements CaseAccess {
         cases.lockHandover(id);
         Handover h = cases.findById(id).orElse(null);
         if (h == null || h.closed() || h.due == null || h.due.isAfter(sessions.now())) return false;
-        close(h, null, h.declared == null ? "deadline" : "declared", null);
+        String reason = h.declared == null ? CloseJobRepository.DEADLINE : CloseJobRepository.DECLARED;
+        close(h, null, reason, null);
         return true;
     }
 }

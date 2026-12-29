@@ -12,12 +12,24 @@ import java.util.UUID;
 @Repository
 @RequiredArgsConstructor
 public class CloseJobRepository {
+    // 종료 사유. 재시도해도 바뀌지 않는다
+    public static final String BEFORE_APPROVAL = "before_approval";   // 승인 전 종료 (API-019)
+    public static final String DECLARED = "declared";                 // 종료를 선언한 뒤 종료일이 됨
+    public static final String DEADLINE = "deadline";                 // 선언 없이 1개월 기한이 됨
+
     private final JdbcClient jdbcClient;
 
     // tracesHandled: LangSmith 기록을 지웠거나 포기해 다시 부르지 않아도 되는지
     // leaseToken: 이 작업을 맡고 있다는 표시. 다른 서버가 이어받으면 값이 바뀐다
-    public record CloseJob(long id, long companyId, long handoverId, String closeReason, boolean tracesHandled,
-                           int attempts, UUID leaseToken) {}
+    public record CloseJob(
+            long id,
+            long companyId,
+            long handoverId,
+            String closeReason,
+            boolean tracesHandled,
+            int attempts,
+            UUID leaseToken
+    ) {}
 
     // 실행 시각이 된 작업이나, 맡은 서버가 멈춰 시간이 지난 작업 하나를 맡는다
     public Optional<CloseJob> claimNext(Duration lease) {
@@ -95,7 +107,7 @@ public class CloseJobRepository {
                 .update();
     }
 
-    // closeReason: before_approval(승인 전), declared(선언 뒤), deadline(1개월 기한). 재시도해도 바뀌지 않는다
+    // 건마다 한 번만 접수한다. closeReason은 위 종료 사유 가운데 하나다
     public void enqueue(long companyId, long handoverId, String closeReason) {
         jdbcClient.sql("""
                         insert into jobs (company_id, handover_id, kind, status, round_key, dedupe_key, payload)
