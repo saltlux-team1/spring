@@ -158,6 +158,14 @@ public class LatestItemRepository {
                 .single();
     }
 
+    // 작업본이 있는지. 작업본 항목은 AI 초안(JOB-06)을 저장할 때 처음 생긴다
+    public boolean existsWorkItem(long handoverId) {
+        return jdbcClient.sql("select exists (select 1 from work_items where handover_id = :handoverId)")
+                .param("handoverId", handoverId)
+                .query(Boolean.class)
+                .single();
+    }
+
     // 고른 후보 하나만 확정으로 남긴다. 확정은 항목마다 하나뿐이라(유니크 인덱스) 앞의 확정을 먼저 푼다
     public void confirm(long itemId, long candidateId, long memberId, OffsetDateTime now) {
         jdbcClient.sql("""
