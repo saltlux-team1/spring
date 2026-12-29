@@ -45,7 +45,7 @@ public class OriginalCleaner {
 
     private void delete(HandoverMaterial material) {
         try {
-            if (!materialStorage.remove(material.getStoragePath())) {
+            if (!materialStorage.delete(material.getStoragePath())) {
                 log.warn("원본을 지우지 못해 다시 시도할게요: materialId={}", material.getId());
                 return;
             }
