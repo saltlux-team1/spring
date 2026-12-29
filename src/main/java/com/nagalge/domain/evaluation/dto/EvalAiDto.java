@@ -9,8 +9,7 @@ import java.util.UUID;
 
 /**
  * JOB-10 이 AI 서버에 보내고 받는 값.
- * IAPI-009·010 은 ai 저장소 계약 그대로, IAPI-007 은 계약이 정해지기 전이라 JOB-10 이 쓰는 모양만 정해 둔다
- * (루트 EVAL_PENDING_INTEGRATIONS.md 참고).
+ * 요청과 응답은 ai 저장소 계약 그대로다. IAPI-007 의 retrievedEvidence 만 베타봇 쪽에 추가를 요청한 필드다.
  */
 public class EvalAiDto {
 
@@ -27,12 +26,24 @@ public class EvalAiDto {
             String traceId
     ) {}
 
-    /** 근거 조각 위치. DB(evidence_spans·evidence)와 같은 snake_case 이름을 쓴다 */
+    /**
+     * 근거 조각 위치. DB(evidence_spans·evidence)와 같은 snake_case 이름을 쓴다.
+     * 승인본 항목처럼 위치가 없는 검색 근거는 순위를 지키려고 세 값이 모두 null 이다. 정답 구간은 null 이 없다
+     */
     public record Span(
             @JsonProperty("doc_id") String docId,
-            @JsonProperty("start_char") int startChar,
-            @JsonProperty("end_char") int endChar
-    ) {}
+            @JsonProperty("start_char") Integer startChar,
+            @JsonProperty("end_char") Integer endChar
+    ) {
+        private static final Span UNKNOWN = new Span(null, null, null);
+
+        /** 값이 하나라도 없으면 위치를 모르는 것으로 본다 */
+        public static Span of(String docId, Integer startChar, Integer endChar) {
+            boolean located = docId != null && startChar != null && endChar != null;
+
+            return located ? new Span(docId, startChar, endChar) : UNKNOWN;
+        }
+    }
 
     /** 외부 모델 호출 한 번의 기록 → ai_calls (TBL-030) */
     public record AiCall(
@@ -56,7 +67,7 @@ public class EvalAiDto {
 
     // ── IAPI-007 베타봇 답 (+ IAPI-012 근거 검색) ─────────────────────────
 
-    /** searchMode: graph / vector */
+    /** JOB-10 이 문항마다 묻는 값. searchMode: graph / vector */
     public record AnswerRequest(
             Scope scope,
             String question,
@@ -68,6 +79,28 @@ public class EvalAiDto {
             String answer,
             List<Span> evidence,
             List<AiCall> aiCalls
+    ) {}
+
+    /** AI 서버로 보내는 본문. 계약에 없는 필드가 있으면 AI 서버가 거절한다 */
+    public record CreateBetaAnswer(
+            Scope scope,
+            String question,
+            List<String> history        // 평가에는 앞 대화가 없어 항상 빈 목록
+    ) {}
+
+    /** AI 서버가 돌려주는 본문 중 평가에 쓰는 값 */
+    public record CreatedBetaAnswer(
+            String verdict,             // answered, unknown, out_of_scope
+            String answer,              // 모름이나 업무 밖이면 null
+            List<RetrievedEvidence> retrievedEvidence,  // 순위순. AI 서버가 아직 이 필드를 주지 않으면 null
+            List<AiCall> aiCalls
+    ) {}
+
+    /** 답을 만드는 모델에 넘긴 근거 하나. 승인본 항목이면 모두 null */
+    public record RetrievedEvidence(
+            String docId,
+            Integer startChar,
+            Integer endChar
     ) {}
 
     // ── IAPI-009 평가 채점 ───────────────────────────────────────────────
