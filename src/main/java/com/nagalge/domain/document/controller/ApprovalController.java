@@ -1,6 +1,7 @@
 package com.nagalge.domain.document.controller;
 
 import com.nagalge.domain.document.dto.ApprovalDto.Approved;
+import com.nagalge.domain.document.dto.ApprovalDto.CurrentRequest;
 import com.nagalge.domain.document.dto.ApprovalDto.Requested;
 import com.nagalge.domain.document.service.ApprovalRequestService;
 import com.nagalge.domain.document.service.ApprovalService;
@@ -36,6 +37,16 @@ public class ApprovalController {
         // 새로 만들었으면 201, 이미 요청 중이면 200
         HttpStatus status = requested.notice() == null ? HttpStatus.CREATED : HttpStatus.OK;
         return ResponseEntity.status(status).body(requested);
+    }
+
+    /** API-034 승인 요청본 보기 */
+    @GetMapping("/current")
+    @Operation(operationId = "getCurrentApprovalRequest", summary = "승인 요청본 보기")
+    public CurrentRequest getCurrent(
+            @AuthenticationPrincipal String memberId,
+            @PathVariable String handoverId) {
+
+        return approvalRequestService.getCurrent(memberId, handoverId);
     }
 
     /** API-036 승인 */

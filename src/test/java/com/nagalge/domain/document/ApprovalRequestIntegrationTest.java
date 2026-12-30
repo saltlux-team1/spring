@@ -3,7 +3,9 @@ package com.nagalge.domain.document;
 import static org.hamcrest.Matchers.endsWith;
 import static org.junit.jupiter.api.Assertions.*;
 import static org.mockito.ArgumentMatchers.any;
+import static org.mockito.ArgumentMatchers.eq;
 import static org.mockito.Mockito.*;
+import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.get;
 import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.post;
 import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.put;
 import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.*;
@@ -11,6 +13,7 @@ import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.
 import com.nagalge.domain.account.entity.Member;
 import com.nagalge.domain.account.repository.CompanyRepository;
 import com.nagalge.domain.account.service.AccountService;
+import com.nagalge.domain.audit.service.AuditService;
 import com.nagalge.domain.handover.repository.HandoverRepository;
 import com.nagalge.domain.knowledge.dto.GraphApprovalSnapshot;
 import com.nagalge.domain.knowledge.dto.GraphApprovalSnapshot.Citation;
@@ -18,6 +21,8 @@ import com.nagalge.domain.knowledge.dto.GraphApprovalSnapshot.Item;
 import com.nagalge.domain.knowledge.dto.GraphApprovalSnapshot.Kind;
 import com.nagalge.domain.knowledge.dto.GraphApprovalSnapshot.Target;
 import com.nagalge.domain.knowledge.service.GraphApprovalService;
+import com.nagalge.global.exception.BusinessException;
+import com.nagalge.global.exception.ErrorCode;
 import jakarta.servlet.http.Cookie;
 import org.junit.jupiter.api.AfterEach;
 import org.junit.jupiter.api.BeforeEach;
@@ -47,7 +52,7 @@ import java.util.concurrent.Executors;
 import java.util.concurrent.Future;
 import java.util.concurrent.TimeUnit;
 
-/** API-033 승인 요청. 실제 요청과 테스트 DB로 확인한다. 초안(JOB-06)은 SQL로 넣는다 */
+/** API-033 승인 요청, API-034 승인 요청본 보기. 실제 요청과 테스트 DB로 확인한다. 초안(JOB-06)은 SQL로 넣는다 */
 @SpringBootTest
 @AutoConfigureMockMvc
 class ApprovalRequestIntegrationTest {
@@ -60,6 +65,7 @@ class ApprovalRequestIntegrationTest {
     @Autowired HandoverRepository handoverRepository;
     @Autowired TransactionTemplate transactions;
     @MockitoSpyBean GraphApprovalService graph;
+    @MockitoSpyBean AuditService auditService;
 
     private long company;
     private long handover;
@@ -186,11 +192,7 @@ class ApprovalRequestIntegrationTest {
     @DisplayName("반려된 뒤 다시 요청하면 다음 번호의 요청본을 만든다")
     void createsNextRequestAfterRejection() throws Exception {
         request().andExpect(status().isCreated());
-        jdbc.update("""
-                update approval_requests set status = 'rejected', reject_reason = '보완', decided_by = ?, decided_at = now()
-                where handover_id = ?
-                """, id(supervisor), handover);
-        jdbc.update("update handovers set status = 'drafting' where id = ?", handover);
+        reject();
 
         request().andExpect(status().isCreated())
                 .andExpect(jsonPath("$.approvalRequest.requestNo").value(2))
@@ -355,7 +357,189 @@ class ApprovalRequestIntegrationTest {
         assertNotRequested();
     }
 
+    // ---- 요청본 보기 (API-034) ----
+
+    @Test
+    @DisplayName("200: C가 열 때마다 검토 기록을 남긴다")
+    void recordsReviewWheneverSupervisorOpens() throws Exception {
+        String requestId = json.readTree(body(request())).at("/approvalRequest/id").asString();
+        Cookie supervisorCookie = login(supervisor);
+
+        view(supervisorCookie).andExpect(status().isOk())
+                .andExpect(jsonPath("$.notice").doesNotExist())
+                .andExpect(jsonPath("$.approvalRequest.id").value(requestId))
+                .andExpect(jsonPath("$.approvalRequest.requestNo").value(1))
+                .andExpect(jsonPath("$.approvalRequest.status").value("requested"))
+                .andExpect(jsonPath("$.approvalRequest.requestedByRole").value("predecessor"))
+                .andExpect(jsonPath("$.approvalRequest.requestedAt").value(endsWith("+09:00")))
+                .andExpect(jsonPath(item(0) + ".content").value("월말 정산"))
+                .andExpect(jsonPath(item(0) + ".sources[0].fileName").value("정산.txt"))
+                .andExpect(jsonPath(item(0) + ".sources[0].chunkId").doesNotExist());
+        assertEquals(1, count(reviewsOf(requestId)));
+
+        view(supervisorCookie).andExpect(status().isOk());
+        assertEquals(2, count(reviewsOf(requestId)));
+        // 열어 봐도 건과 요청의 상태는 그대로다
+        assertRequestedOnce();
+    }
+
+    @Test
+    @DisplayName("200: 요청한 A가 열면 검토 기록을 남기지 않는다")
+    void doesNotRecordWhenWriterOpens() throws Exception {
+        request().andExpect(status().isCreated());
+
+        view(cookie).andExpect(status().isOk()).andExpect(jsonPath(item(0) + ".content").value("월말 정산"));
+
+        assertEquals(0, count("audit_logs"));
+    }
+
+    @Test
+    @DisplayName("200: 재직 중 전임자(A′)도 자기 요청본을 본다")
+    void activePredecessorViews() throws Exception {
+        jdbc.update("delete from handovers where id = ?", handover);
+        handover = handover("active_predecessor");
+        workItem(question(1, "담당 업무", true), "월말 정산", "member");
+        request().andExpect(status().isCreated());
+
+        view(cookie).andExpect(status().isOk())
+                .andExpect(jsonPath("$.approvalRequest.requestedByRole").value("active_predecessor"));
+
+        assertEquals(0, count("audit_logs"));
+    }
+
+    @Test
+    @DisplayName("200: 작업본이 바뀌어도 요청 당시 내용과 출처를 준다")
+    void showsContentAsRequested() throws Exception {
+        request().andExpect(status().isCreated());
+        jdbc.update("update work_items set content = '나중에 바뀐 글' where id = ?", workItem);
+        jdbc.update("delete from work_item_sources where work_item_id = ?", workItem);
+
+        view(login(supervisor)).andExpect(status().isOk())
+                .andExpect(jsonPath(item(0) + ".content").value("월말 정산"))
+                .andExpect(jsonPath(item(0) + ".sources[0].location").value("첫 줄"));
+    }
+
+    @Test
+    @DisplayName("200: 다시 요청하면 가장 최근 요청본을 준다")
+    void showsLatestRequest() throws Exception {
+        request().andExpect(status().isCreated());
+        reject();
+        request().andExpect(status().isCreated());
+
+        view(login(supervisor)).andExpect(status().isOk())
+                .andExpect(jsonPath("$.approvalRequest.requestNo").value(2));
+    }
+
+    @Test
+    @DisplayName("직접 작성으로 전환하면 C만 보고 A에게는 숨긴다")
+    void onlySupervisorViewsAfterDirectWrite() throws Exception {
+        jdbc.update("update handovers set direct_write_at = now() where id = ?", handover);
+        jdbc.update("update handover_access set ended_at = now(), end_reason = 'direct_write' where member_id = ?",
+                id(writer));
+        Cookie supervisorCookie = login(supervisor);
+        send(supervisorCookie, String.valueOf(handover), UUID.randomUUID()).andExpect(status().isCreated());
+
+        expect(view(cookie), 404, "NOT_FOUND");
+        view(supervisorCookie).andExpect(status().isOk())
+                .andExpect(jsonPath("$.approvalRequest.requestedByRole").value("supervisor"));
+
+        assertEquals(1, count("audit_logs where action = 'reviewed'"));
+    }
+
+    @Test
+    @DisplayName("401·404: 로그인하지 않았거나 볼 수 없는 사람에게는 건을 숨긴다")
+    void hidesRequestFromOthers() throws Exception {
+        // 승인 요청 전에도 B에게는 409가 아니라 404다
+        expect(view(login(successor)), 404, "NOT_FOUND");
+        request().andExpect(status().isCreated());
+
+        expect(view(null), 401, "UNAUTHENTICATED");
+        expect(view(login(successor)), 404, "NOT_FOUND");
+        expect(view(login(member(writer.company))), 404, "NOT_FOUND");
+        Member.Company otherCompany = companyRepository.save(new Member.Company("다른 회사"));
+        expect(view(login(member(otherCompany))), 404, "NOT_FOUND");
+        expect(view(cookie, "abc"), 404, "NOT_FOUND");
+        expect(view(cookie, String.valueOf(Long.MAX_VALUE)), 404, "NOT_FOUND");
+
+        assertEquals(0, count("audit_logs"));
+    }
+
+    @Test
+    @DisplayName("409: 승인 요청 중이 아니면 검토 기록도 남기지 않는다")
+    void rejectsViewWhenNotPending() throws Exception {
+        Cookie supervisorCookie = login(supervisor);
+        expect(view(supervisorCookie), 409, "ALREADY_CHANGED");
+
+        request().andExpect(status().isCreated());
+        reject();
+        expect(view(supervisorCookie), 409, "ALREADY_CHANGED");
+
+        jdbc.update("update handovers set status = 'approved' where id = ?", handover);
+        expect(view(supervisorCookie), 409, "ALREADY_CHANGED");
+
+        assertEquals(0, count("audit_logs where action = 'reviewed'"));
+    }
+
+    @Test
+    @DisplayName("503: 검토 기록을 저장하지 못하면 요청본을 보여 주지 않는다")
+    void hidesRequestWhenAuditFails() throws Exception {
+        request().andExpect(status().isCreated());
+        doThrow(new BusinessException(ErrorCode.AUDIT_WRITE_FAILED))
+                .when(auditService).record(any(), any(), eq("reviewed"), any(), any(), any());
+
+        ResultActions result = view(login(supervisor));
+
+        expect(result, 503, "AUDIT_WRITE_FAILED");
+        result.andExpect(jsonPath("$.approvalRequest").doesNotExist());
+    }
+
+    @Test
+    @DisplayName("C가 본 요청본의 번호로 승인(API-036)할 수 있다")
+    void viewedRequestCanBeApproved() throws Exception {
+        doNothing().when(graph).prepare(any(), any(), any());
+        doNothing().when(graph).publish(any(), any());
+        doReturn(true).when(graph).rollbackPending(any(), any());
+        request().andExpect(status().isCreated());
+        Cookie supervisorCookie = login(supervisor);
+        String requestId = json.readTree(body(view(supervisorCookie))).at("/approvalRequest/id").asString();
+
+        mvc.perform(post("/api/v1/handovers/{id}/approval-requests/{requestId}/approve", handover, requestId)
+                        .cookie(supervisorCookie).header("Idempotency-Key", UUID.randomUUID()))
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$.handoverStatus").value("approved"));
+
+        expect(view(supervisorCookie), 409, "ALREADY_CHANGED");
+    }
+
     // ---- 요청과 확인 ----
+
+    private ResultActions view(Cookie session) throws Exception {
+
+        return view(session, String.valueOf(handover));
+    }
+
+    private ResultActions view(Cookie session, String handoverId) throws Exception {
+        MockHttpServletRequestBuilder call = get("/api/v1/handovers/{id}/approval-requests/current", handoverId);
+        if (session != null) call.cookie(session);
+
+        return mvc.perform(call);
+    }
+
+    /* 반려 API(API-037)가 아직 없어 SQL로 반려한다 */
+    private void reject() {
+        jdbc.update("""
+                update approval_requests set status = 'rejected', reject_reason = '보완', decided_by = ?,
+                    decided_at = now()
+                where handover_id = ?
+                """, id(supervisor), handover);
+        jdbc.update("update handovers set status = 'drafting' where id = ?", handover);
+    }
+
+    private String reviewsOf(String requestId) {
+
+        return "audit_logs where action = 'reviewed' and target_type = 'approval_request' and target_id = " + requestId
+                + " and actor_member_id = " + supervisor.id() + " and handover_id = " + handover;
+    }
 
     private ResultActions request() throws Exception {
 

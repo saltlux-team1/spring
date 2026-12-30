@@ -2,10 +2,12 @@ package com.nagalge.domain.document.service;
 
 import com.nagalge.domain.account.entity.Member;
 import com.nagalge.domain.account.service.Sessions;
+import com.nagalge.domain.audit.service.AuditService;
 import com.nagalge.domain.document.dto.ApprovalContent;
 import com.nagalge.domain.document.dto.ApprovalContent.Item;
 import com.nagalge.domain.document.dto.ApprovalContent.Section;
 import com.nagalge.domain.document.dto.ApprovalContent.Source;
+import com.nagalge.domain.document.dto.ApprovalDto.CurrentRequest;
 import com.nagalge.domain.document.dto.ApprovalDto.Requested;
 import com.nagalge.domain.document.dto.ApprovalDto.RequestedContent;
 import com.nagalge.domain.document.dto.ApprovalDto.RequestedCopy;
@@ -43,7 +45,7 @@ import static com.nagalge.global.exception.ErrorCode.*;
 import static java.util.stream.Collectors.groupingBy;
 import static java.util.stream.Collectors.toMap;
 
-/** API-033 승인 요청 (SUBM-001, NOTI-001). 지금 작업본을 복사해 승인 요청본으로 잠근다. */
+/** API-033 승인 요청 (SUBM-001, NOTI-001), API-034 승인 요청본 보기 (SUBM-002). 지금 작업본을 복사해 승인 요청본으로 잠근다. */
 @Service
 @Transactional
 @RequiredArgsConstructor
@@ -52,6 +54,7 @@ public class ApprovalRequestService {
     private static final Set<String> WRITER_ROLES =
             Set.of(HandoverAccess.PREDECESSOR, HandoverAccess.ACTIVE_PREDECESSOR);
     private static final String MATERIAL_VALUE = "material_value";
+    private static final String REVIEWED = "reviewed";    // 감사 기록의 행동. C가 요청본을 열었다
     private static final ZoneOffset KST = ZoneOffset.ofHours(9);
 
     private final Sessions sessions;
@@ -60,6 +63,7 @@ public class ApprovalRequestService {
     private final ApprovalRequestRepository approvalRequestRepository;
     private final WorkItemRepository workItemRepository;
     private final WorkDocumentQueryRepository workDocumentQueryRepository;
+    private final AuditService auditService;
     private final ObjectMapper objectMapper;
 
     /** API-033 승인 요청 */
@@ -80,6 +84,31 @@ public class ApprovalRequestService {
                 null,
                 Requested.class,
                 () -> createRequest(member, handover));
+    }
+
+    /** API-034 승인 요청본 보기. C가 열 때마다 검토 기록을 남긴다 */
+    public CurrentRequest getCurrent(String memberId, String handoverId) {
+        // 저장한 요청본은 바뀌지 않고 승인할 때 상태를 다시 확인하므로 건을 잠그지 않는다
+        Member member = sessions.currentForRead(memberId);
+        Handover handover = handoverRepository.find(handoverId);
+        String role = findViewerRole(handover, member);
+
+        // 볼 수 없는 사람이 409를 보고 건이 있는 것을 알지 못하게, 권한을 확인한 뒤에 상태를 본다
+        if (!Handover.APPROVAL_PENDING.equals(handover.status)) throw new BusinessException(ALREADY_CHANGED);
+        ApprovalRequest request = findPending(handover);
+
+        // 기록을 저장하지 못하면 503으로 끝나고 요청본도 보여 주지 않는다
+        if (Member.SUPERVISOR.equals(role)) {
+            auditService.record(
+                    member,
+                    handover.company.id(),
+                    REVIEWED,
+                    handover.id(),
+                    "approval_request",
+                    request.getId().toString());
+        }
+
+        return new CurrentRequest(toRequestedCopy(handover, request));
     }
 
     private Requested createRequest(Member member, Handover handover) {
@@ -118,11 +147,28 @@ public class ApprovalRequestService {
         String role = handover.role(member);
         if (role == null) throw new BusinessException(NOT_FOUND);
 
-        // 직접 작성 전환 전에는 A/A', 전환 뒤에는 C가 쓴다
-        boolean writer = handover.isDirect() ? Member.SUPERVISOR.equals(role) : WRITER_ROLES.contains(role);
-        if (!writer) throw new BusinessException(FORBIDDEN);
+        if (!isWriter(handover, role)) throw new BusinessException(FORBIDDEN);
 
         return handover;
+    }
+
+    // 요청본을 볼 수 있는 사람(작성자, C)의 역할. 없거나 종료된 건, B, 전환 뒤 A/A'는 404로 숨긴다
+    private String findViewerRole(Handover handover, Member member) {
+        if (handover == null || !handover.isActive(sessions.now())) throw new BusinessException(NOT_FOUND);
+
+        String role = handover.role(member);    // 다른 회사, 퇴사, 역할 없음이면 null
+        if (role == null) throw new BusinessException(NOT_FOUND);
+
+        boolean visible = isWriter(handover, role) || Member.SUPERVISOR.equals(role);
+        if (!visible) throw new BusinessException(NOT_FOUND);
+
+        return role;
+    }
+
+    // 직접 작성 전환 전에는 A/A', 전환 뒤에는 C가 쓴다
+    private static boolean isWriter(Handover handover, String role) {
+
+        return handover.isDirect() ? Member.SUPERVISOR.equals(role) : WRITER_ROLES.contains(role);
     }
 
     // 지금 승인을 기다리는 요청본을 DB에서 찾아옴
@@ -205,11 +251,16 @@ public class ApprovalRequestService {
     // ---- 저장한 사본 -> 응답 ----
 
     private Requested toRequested(Handover handover, ApprovalRequest request, String notice) {
+
+        return new Requested(handover.id(), toRequestedCopy(handover, request), notice);
+    }
+
+    private RequestedCopy toRequestedCopy(Handover handover, ApprovalRequest request) {
         // 응답도 저장한 사본에서 만든다. 작업본이 바뀌어도 요청 당시 내용이 나온다
         ApprovalContent content = objectMapper.readValue(
                 approvalRequestRepository.findContent(request.getId()), ApprovalContent.class);
 
-        RequestedCopy copy = new RequestedCopy(
+        return new RequestedCopy(
                 request.getId().toString(),
                 request.getRequestNo(),
                 request.getStatus(),
@@ -218,8 +269,6 @@ public class ApprovalRequestService {
                 toRequestedContent(content),
                 request.getRejectReason(),
                 toKst(request.getDecidedAt()));
-
-        return new Requested(handover.id(), copy, notice);
     }
 
     private static String findRequesterRole(Handover handover, ApprovalRequest request) {
