@@ -108,7 +108,7 @@ public class S3MaterialStorage implements MaterialStorage {
 
     // 끝의 /가 없으면 건 1을 지울 때 건 10의 파일까지 지운다
     private static String toPrefix(String companyId, String handoverId) {
-        return companyId + "/" + handoverId + "/";
+        return "uploads/" + companyId + "/" + handoverId + "/";
     }
 
     private static InputStream open(InputStreamSource content) {
