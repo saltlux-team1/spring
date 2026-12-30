@@ -113,6 +113,93 @@ class CloseJobIntegrationTest {
     }
 
     @Test
+    @DisplayName("문항을 가리키는 행이 하나만 있어도 건을 지운다")
+    void deletesRowsReferencingQuestions() {
+        String draft = create(), followup = create(), betabot = create();
+        addWorkItem(draft);
+        addFollowup(followup);
+        addApprovedDocuments(betabot);
+
+        for (String id : List.of(draft, followup, betabot)) {
+            close(id);
+            assertTrue(worker.runNext());
+            assertNull(repository.find(id));
+        }
+    }
+
+    @Test
+    @DisplayName("작업본부터 승인본, 대화, 문의까지 있는 건을 모두 지우고 다른 건은 남긴다")
+    void deletesFullyWrittenHandover() {
+        String id = create(), other = create();
+        for (String handoverId : List.of(id, other)) {
+            addWorkItem(handoverId);
+            addFollowup(handoverId);
+            addApprovedDocuments(handoverId);
+        }
+        close(id);
+
+        assertTrue(worker.runNext());
+
+        assertNull(repository.find(id));
+        for (String table : List.of("handover_questions", "work_items", "followup_questions", "approval_requests",
+                "handover_documents", "betabot_messages", "betabot_evidences", "inquiries", "jobs")) {
+            assertEquals(0, count(table, id), table);
+            if (!table.equals("jobs")) assertTrue(count(table, other) > 0, table);
+        }
+        assertEquals(1, count("handover_metrics", id));
+        assertTrue(count("audit_logs", id) > 0);
+    }
+
+    private Long questionId(String id) {
+        return jdbc.queryForObject("select id from handover_questions where handover_id = ?", Long.class,
+                Long.valueOf(id));
+    }
+
+    private void addWorkItem(String id) {
+        jdbc.update("insert into work_items (company_id, handover_id, question_id, content) values (?, ?, ?, '내용')",
+                Long.valueOf(company), Long.valueOf(id), questionId(id));
+    }
+
+    private void addFollowup(String id) {
+        jdbc.update("""
+                insert into followup_questions (company_id, handover_id, question_id, question_text, "trigger", status)
+                values (?, ?, ?, '질문', 'empty', 'waiting')
+                """, Long.valueOf(company), Long.valueOf(id), questionId(id));
+    }
+
+    // 승인본 v1 → 베타봇 답과 근거 → 문의 → 승인본 v2. 서로를 가리키는 행까지 만든다
+    private void addApprovedDocuments(String id) {
+        Long companyId = Long.valueOf(company);
+        Long handoverId = Long.valueOf(id);
+        Long memberId = Long.valueOf(owner.id());
+        Long requestId = jdbc.queryForObject("""
+                insert into approval_requests (company_id, handover_id, request_no, content, status, requested_by)
+                values (?, ?, 1, '{}', 'approved', ?) returning id
+                """, Long.class, companyId, handoverId, memberId);
+        Long documentId = jdbc.queryForObject("""
+                insert into handover_documents (company_id, handover_id, version_no, approval_request_id, content)
+                values (?, ?, 1, ?, '{}') returning id
+                """, Long.class, companyId, handoverId, requestId);
+        Long messageId = jdbc.queryForObject("""
+                insert into betabot_messages
+                    (company_id, handover_id, member_id, document_id, client_question_id, question, result)
+                values (?, ?, ?, ?, gen_random_uuid(), '질문', 'answered') returning id
+                """, Long.class, companyId, handoverId, memberId, documentId);
+        jdbc.update("""
+                insert into betabot_evidences (company_id, handover_id, message_id, evidence_no, question_id)
+                values (?, ?, ?, 1, ?)
+                """, companyId, handoverId, messageId, questionId(id));
+        Long inquiryId = jdbc.queryForObject("""
+                insert into inquiries (company_id, handover_id, message_id, sender_id, content, status)
+                values (?, ?, ?, ?, '문의', 'waiting') returning id
+                """, Long.class, companyId, handoverId, messageId, memberId);
+        jdbc.update("""
+                insert into handover_documents (company_id, handover_id, version_no, inquiry_id, content)
+                values (?, ?, 2, ?, '{}')
+                """, companyId, handoverId, inquiryId);
+    }
+
+    @Test
     @DisplayName("LangSmith는 30초·2분 간격으로 3번 시도하고, 안 되면 나머지를 지운다")
     void givesUpTracesAfterThreeAttempts() {
         String id = create();

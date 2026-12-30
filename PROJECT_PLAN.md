@@ -109,7 +109,7 @@
 ### 건 종료와 운영
 - [ ] IAPI-011 AI 호출 전문과 LangSmith 기록 삭제 · 12/23 · 중 · **머지 전** `close/main` (spring, ai)
 - [ ] API-019 승인 전 종료와 전체 삭제 · 12/28 · 하 · **머지 전** `close/main` (`develop`에는 이전 구현이 있다)
-- [ ] JOB-09 건 종료와 삭제 · 12/28 · 중 · **머지 전** `close/main`
+- [ ] JOB-09 건 종료와 삭제 · 12/28 · 중 · **머지 전** `close/fix/purge_and_eval_thread` (작업본, 보완 질문, 베타봇 근거가 있는 건도 지우게 수정. 나머지는 `develop`에 있다)
 - [ ] JOB-13 기한이 된 건 종료 · 12/28 · 중 · **머지 전** `close/main` (`develop`에는 이전 구현이 있다)
 - [ ] JOB-14 보존 기간 삭제 · 12/29 · 중 · **머지 전** `close/main` (`develop`에는 감사 기록 삭제만 있다)
 - [ ] API-059 운영 지표 · 12/31 · 하 · **머지 전** `eval/main`
