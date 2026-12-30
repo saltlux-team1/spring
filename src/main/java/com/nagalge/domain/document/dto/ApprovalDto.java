@@ -7,7 +7,7 @@ import com.nagalge.domain.account.service.Sessions.CaseResult;
 import java.time.OffsetDateTime;
 import java.util.List;
 
-/** API-033 승인 요청 응답, API-036 승인 응답 */
+/** API-033 승인 요청 응답, API-034 승인 요청본 보기 응답, API-036 승인 응답 */
 public class ApprovalDto {
 
     public record Requested(
@@ -22,6 +22,10 @@ public class ApprovalDto {
             return handoverId;
         }
     }
+
+    public record CurrentRequest(
+            RequestedCopy approvalRequest
+    ) {}
 
     // 요청할 때 잠근 승인 요청본
     public record RequestedCopy(
