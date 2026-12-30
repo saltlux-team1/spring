@@ -71,7 +71,7 @@ class S3MaterialStorageTest {
             return readText(file);
         });
 
-        assertTrue(path.startsWith("1/2/"));
+        assertTrue(path.startsWith("uploads/1/2/"));
         assertEquals("정산 방법", text);
         assertFalse(Files.exists(seen.get().getParent()));
     }
