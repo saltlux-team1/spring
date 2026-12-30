@@ -29,7 +29,21 @@ Flyway 이력이 없는 기존 DB를 유지하려면 먼저 백업하고 스키�
 
 [수집 끝내기]를 누른 자료는 글자 뽑기, 개인정보 가리기, 조각 나누기, 임베딩 순서로 처리한다. 켜려면 두 가지가 필요하다.
 
-1. Node.js 20 이상을 설치하고 `cd tools/kordoc && npm ci`를 한 번 한다. 그림을 처음 읽을 때 글자 인식 모델(약 18MB)을 내려받는다. 문서는 밖으로 나가지 않는다.
+1. Node.js 20 이상을 설치하고 spring 폴더에서 아래 명령을 한 번 실행한다. 그림을 처음 읽을 때 글자 인식 모델(약 18MB)을 내려받는다. 문서는 밖으로 나가지 않는다.
+
+   macOS, Linux
+
+   ```bash
+   cd tools/kordoc && npm ci
+   ```
+
+   Windows (PowerShell). 한 줄씩 실행한다. 기본 PowerShell은 `&&`를 모르고 `npm`을 막기도 해서 `npm.cmd`를 쓴다. 설치한 뒤 IntelliJ를 껐다 켠다.
+
+   ```powershell
+   cd tools/kordoc
+   npm.cmd ci
+   ```
+
 2. `.env`에 `MATERIAL_PROCESS_ENABLED=true`와 `BACKEND_SERVICE_TOKEN`을 적고 AI 서버를 켠다. AI 서버 주소는 `AI_SERVER_URL`로 바꾼다. `MATERIAL_PROCESS_ENABLED`가 없으면 자료 처리가 돌지 않는다.
 
 임베딩 뒤 Neo4j 임시 그래프까지 저장하려면 Spring에 `MATERIAL_GRAPH_EXTRACTION_ENABLED=true`와 Neo4j 접속 정보를 설정한다. Spring과 AI 서버에 같은 `GRAPH_EXTRACTION_SCOPE_SECRET`을 설정한다.

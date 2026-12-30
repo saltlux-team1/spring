@@ -87,7 +87,7 @@ class MaterialProcessIntegrationTest {
         registry.add("nagalge.material.delete-originals", () -> "true");
         registry.add("nagalge.storage.dir", () -> DIR.resolve("materials").toString());
         // 받은 파일의 내용을 그대로 kordoc 결과로 내보낸다
-        registry.add("nagalge.kordoc.node", () -> System.getenv().getOrDefault("TEST_KORDOC_SHELL", "/bin/sh"));
+        registry.add("nagalge.kordoc.node", TestShell::find);
         registry.add("nagalge.kordoc.cli", () -> DIR.resolve("kordoc.sh").toString());
     }
 
