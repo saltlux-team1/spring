@@ -7,7 +7,6 @@ import com.nagalge.domain.evaluation.service.EvalRunStore.Claim;
 import com.nagalge.domain.evaluation.service.EvalRunStore.LeaseLost;
 import lombok.extern.slf4j.Slf4j;
 import org.springframework.beans.factory.annotation.Value;
-import org.springframework.scheduling.annotation.Scheduled;
 import org.springframework.stereotype.Component;
 
 import java.time.Duration;
@@ -47,14 +46,6 @@ public class EvalRecordRetryJob {
         this.lease = Duration.ofSeconds(leaseSeconds);
         this.attempts = Math.max(1, attempts);
         this.retryWaitMs = retryWaitMs;
-    }
-
-    @Scheduled(fixedDelayString = "${nagalge.eval.record-retry-interval:${nagalge.eval.interval:5000}}",
-            initialDelayString = "${nagalge.eval.record-retry-interval:${nagalge.eval.interval:5000}}")
-    public void poll() {
-        while (runOnce()) {
-            // 잡을 수 있는 접수가 없을 때까지
-        }
     }
 
     /** 접수된 기록 재시도 하나를 처리한다. 잡은 것이 없으면 false */

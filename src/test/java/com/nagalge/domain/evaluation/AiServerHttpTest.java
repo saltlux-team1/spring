@@ -152,6 +152,20 @@ class AiServerHttpTest {
         assertThat(seen).isEmpty();
     }
 
+    @Test
+    @DisplayName("서버를 끄느라 중단되면 문항 오류(EvalAiException)로 바꾸지 않고 중단 표시를 남긴다")
+    void interrupted() {
+        status = 200;
+        body = "{}";
+        delayMs = 500;
+        Thread.currentThread().interrupt();
+
+        Throwable thrown = catchThrowable(() -> grading("secret", 2000).grade(CALL, REQUEST));
+
+        assertThat(Thread.interrupted()).isTrue();   // 다음 테스트에 남지 않게 지우면서 확인한다
+        assertThat(thrown).isInstanceOf(IllegalStateException.class).isNotInstanceOf(EvalAiException.class);
+    }
+
     private static final AnswerRequest ASK = new AnswerRequest(new Scope("1", "2"), "질문", "graph");
 
     private final RunScopes runScopes = new RunScopes("test-secret");

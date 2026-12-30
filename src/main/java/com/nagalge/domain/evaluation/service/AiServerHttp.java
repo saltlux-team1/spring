@@ -59,7 +59,10 @@ public class AiServerHttp {
         this.objectMapper = objectMapper;
     }
 
-    /** 실패하면 EvalAiException. 받은 본문이 비어 있어도 실패로 본다 */
+    /**
+     * 실패하면 EvalAiException. 받은 본문이 비어 있어도 실패로 본다.
+     * 서버를 끄느라 중단되면 IllegalStateException을 던진다. 문항 오류로 저장하지 않고 다음 작업자가 이어 가게 한다
+     */
     public <T> T post(String path, Call call, Object body, Class<T> type) {
         if (serviceToken == null || serviceToken.isBlank()) {
             throw new EvalAiException(
@@ -70,6 +73,7 @@ public class AiServerHttp {
         try {
             result = send(path, call, body, type);
         } catch (ResourceAccessException e) {
+            if (Thread.currentThread().isInterrupted()) throw new IllegalStateException(path + " 호출 중단", e);
             String code = isTimeout(e) ? "AI_TIMEOUT" : "AI_UNAVAILABLE";
             throw new EvalAiException(code, false, true, path + " " + e.getMessage());
         } catch (RestClientException e) {
