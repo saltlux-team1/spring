@@ -27,7 +27,6 @@ public class EvalRunService {
     static final int DEV_MIN = 100;
     static final int TEST_MIN = 300;
 
-    private static final String SUPER_ADMIN = "super_admin";
     // 이미 기록이 끝난 실행에 다시 시도를 눌렀을 때의 안내 (API-056)
     private static final String ALREADY_DONE = "already_done";
 
@@ -53,7 +52,7 @@ public class EvalRunService {
 
     /** API-057 평가 결과 목록. 결과 행을 모두 읽지 않고 DB 에서 집계한 값으로 만든다 */
     public ListResponse list(String token) {
-        sessions.current(token).require(SUPER_ADMIN);
+        sessions.current(token).checkRole(Member.SUPER_ADMIN);
         Map<Long, Progress> progress = findProgressByRun();
         Map<Long, Map<String, ModeTotals>> totals = findTotalsByRun();
 
@@ -87,7 +86,7 @@ public class EvalRunService {
 
     /** API-058 평가 결과 보기. 저장해 둔 값만 쓰므로 LangSmith 가 열리지 않아도 보인다 */
     public DetailResponse get(String token, String runId) {
-        sessions.current(token).require(SUPER_ADMIN);
+        sessions.current(token).checkRole(Member.SUPER_ADMIN);
         EvalRun run = evalRunRepository.findById(Sessions.parseId(runId))
                 .orElseThrow(() -> new BusinessException(NOT_FOUND));
 
@@ -100,7 +99,7 @@ public class EvalRunService {
      */
     public RunResponse start(String token, UUID key, StartRequest body) {
         Member member = sessions.current(token);
-        member.require(SUPER_ADMIN);
+        member.checkRole(Member.SUPER_ADMIN);
         return sessions.once(member, "eval-run", key, body, RunResponse.class, () -> startNew(member, key, body));
     }
 
@@ -162,7 +161,7 @@ public class EvalRunService {
      */
     public RecordRetryResponse retryRecord(String token, String runId, UUID key) {
         Member member = sessions.current(token);
-        member.require(SUPER_ADMIN);
+        member.checkRole(Member.SUPER_ADMIN);
         long id = Sessions.parseId(runId);
 
         return sessions.once(member, "eval-record-retry", key, new RecordRetryRequest(runId), RecordRetryResponse.class,

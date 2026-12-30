@@ -12,8 +12,6 @@ import tools.jackson.databind.ObjectMapper;
 
 import java.time.*;
 import java.util.UUID;
-import java.util.Map;
-import tools.jackson.core.type.TypeReference;
 import tools.jackson.databind.ObjectReader;
 import java.util.function.Supplier;
 
@@ -71,20 +69,14 @@ public class Sessions {
         return execute(member, operation, key, body, objectMapper.readerFor(type), work);
     }
 
-    public Map<String, Object> onceMap(Member member, String operation, UUID key, Object body,
-                                       Supplier<Map<String, Object>> work) {
-        var reader = objectMapper.readerFor(new TypeReference<Map<String, Object>>() {});
-        return execute(member, operation, key, body, reader, work);
-    }
-
     // current에서 잠근 회원 행을 기준으로 같은 계정의 동시 요청을 직렬화한다.
     private <T> T execute(Member member, String operation, UUID key, Object body, ObjectReader reader,
                           Supplier<T> work) {
-        if (member.ended()) throw new BusinessException(FORBIDDEN);
+        if (member.isEnded()) throw new BusinessException(FORBIDDEN);
         String company = member.company == null ? null : member.company.id();
         String fingerprint = Invitation.digest(objectMapper.writeValueAsString(body));
         RequestReplay saved = requestReplayRepository.findByMemberIdAndApiAndRequestKey(member.id(), operation, key);
-        if (saved != null && saved.active(now())) {
+        if (saved != null && saved.isActive(now())) {
             if (!saved.fingerprint().equals(fingerprint)) throw new BusinessException(IDEMPOTENCY_CONFLICT);
             return reader
                     .without(tools.jackson.databind.cfg.DateTimeFeature.ADJUST_DATES_TO_CONTEXT_TIME_ZONE)

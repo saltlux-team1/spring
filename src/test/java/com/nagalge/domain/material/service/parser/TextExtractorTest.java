@@ -1,5 +1,6 @@
 package com.nagalge.domain.material.service.parser;
 
+import com.nagalge.domain.material.TestShell;
 import com.nagalge.domain.material.exception.MaterialProcessException;
 import com.nagalge.domain.material.service.parser.ExtractedText.Segment;
 import org.junit.jupiter.api.DisplayName;
@@ -28,8 +29,7 @@ class TextExtractorTest {
     private ExtractedText kordoc(String script, String output, Duration timeout, Runnable stillMine) throws Exception {
         Path cli = Files.writeString(dir.resolve("kordoc.sh"), script);
         Path file = Files.writeString(dir.resolve("file"), output);
-        String shell = System.getenv().getOrDefault("TEST_KORDOC_SHELL", "/bin/sh");
-        return new KordocParser(shell, cli.toString(), timeout, new JsonMapper()).parse(file, stillMine);
+        return new KordocParser(TestShell.find(), cli.toString(), timeout, new JsonMapper()).parse(file, stillMine);
     }
 
     private static String code(org.junit.jupiter.api.function.Executable work) {
