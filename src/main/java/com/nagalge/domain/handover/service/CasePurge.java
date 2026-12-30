@@ -44,12 +44,13 @@ public class CasePurge {
         }
     }
 
-    // 접근 권한이 수락한 초대를 가리키므로 권한 행을 먼저 지운 뒤 초대와 건을 지운다
+    // 접근 권한이 수락한 초대를 가리키므로 권한 행을 먼저 지운 뒤 초대와 건을 지운다.
+    // JPA로 건을 지우면 문항부터 지워 작업본·보완 질문·베타봇 근거의 외래 키에 걸린다. 건 행만 지우고 나머지는 DB에 맡긴다
     private void deleteHandover(Handover handover) {
         handover.access.clear();
         handover.forgetInvitations();
         handoverRepository.flush();
         invitationService.remove(handover.id());
-        handoverRepository.delete(handover);
+        handoverRepository.deleteWithRelatedRows(Long.parseLong(handover.id()));
     }
 }

@@ -8,7 +8,6 @@ import com.nagalge.domain.evaluation.service.EvalRunStore.Claim;
 import com.nagalge.domain.evaluation.service.EvalRunStore.LeaseLost;
 import lombok.extern.slf4j.Slf4j;
 import org.springframework.beans.factory.annotation.Value;
-import org.springframework.scheduling.annotation.Scheduled;
 import org.springframework.stereotype.Component;
 import tools.jackson.databind.ObjectMapper;
 
@@ -60,14 +59,6 @@ public class EvalRunJob {
         this.lease = Duration.ofSeconds(leaseSeconds);
         this.answerAttempts = Math.max(1, answerAttempts);
         this.answerRetryWaitMs = answerRetryWaitMs;
-    }
-
-    @Scheduled(fixedDelayString = "${nagalge.eval.interval:5000}",
-            initialDelayString = "${nagalge.eval.interval:5000}")
-    public void poll() {
-        while (runOnce()) {
-            // 잡을 수 있는 실행이 없을 때까지
-        }
     }
 
     /** 실행 하나를 잡아 끝까지(또는 실행권을 잃을 때까지) 처리한다. 잡은 실행이 없으면 false */

@@ -96,7 +96,7 @@
 - [ ] API-051 골든셋 올리기 · 12/18 · 상 · **머지 전** `eval/main`
 - [ ] API-052 골든셋 보기 · 12/18 · 상 · **머지 전** `eval/main`
 - [ ] API-055 평가 실행 · 12/21 · 상 · **머지 전** `eval/main`
-- [ ] JOB-10 평가 실행 작업 · 12/21 · 상 · **일부** `eval/main`. 남은 일: 베타봇 응답의 `retrievedEvidence`, vector 검색, 평가 전용 건 자료와 승인본
+- [ ] JOB-10 평가 실행 작업 · 12/21 · 상 · **일부** `develop`. 별도 스레드에서 돌리는 수정은 **머지 전** `close/fix/purge_and_eval_thread`. 남은 일: vector 검색, 평가 전용 건 자료와 승인본
 - [ ] IAPI-009 평가 채점 · 12/21 · 상 · **머지 전** `eval/main` (spring, ai)
 - [ ] API-056 LangSmith 기록 다시 시도 · 12/22 · 상 · **머지 전** `eval/main`
 - [ ] JOB-11 평가 기록 다시 시도 · 12/22 · 상 · **머지 전** `eval/main`
@@ -109,7 +109,7 @@
 ### 건 종료와 운영
 - [ ] IAPI-011 AI 호출 전문과 LangSmith 기록 삭제 · 12/23 · 중 · **머지 전** `close/main` (spring, ai)
 - [ ] API-019 승인 전 종료와 전체 삭제 · 12/28 · 하 · **머지 전** `close/main` (`develop`에는 이전 구현이 있다)
-- [ ] JOB-09 건 종료와 삭제 · 12/28 · 중 · **머지 전** `close/main`
+- [ ] JOB-09 건 종료와 삭제 · 12/28 · 중 · **머지 전** `close/fix/purge_and_eval_thread` (작업본, 보완 질문, 베타봇 근거가 있는 건도 지우게 수정. 나머지는 `develop`에 있다)
 - [ ] JOB-13 기한이 된 건 종료 · 12/28 · 중 · **머지 전** `close/main` (`develop`에는 이전 구현이 있다)
 - [ ] JOB-14 보존 기간 삭제 · 12/29 · 중 · **머지 전** `close/main` (`develop`에는 감사 기록 삭제만 있다)
 - [ ] API-059 운영 지표 · 12/31 · 하 · **머지 전** `eval/main`

@@ -17,6 +17,12 @@ public interface HandoverRepository extends JpaRepository<Handover, Long> {
 
     List<Handover> findByCompanyIdOrderById(Long companyId);
 
+    // 딸린 행은 DB의 ON DELETE CASCADE로 함께 지워진다.
+    // 미뤄 둔 변경을 먼저 저장하고, 지운 건이 영속성 컨텍스트에 남지 않게 비운다
+    @Modifying(flushAutomatically = true, clearAutomatically = true)
+    @Query(value = "delete from handovers where id = :id", nativeQuery = true)
+    void deleteWithRelatedRows(long id);
+
     // 종료일이 됐지만 아직 종료하지 않은 건. 평가 전용 건은 종료일을 가질 수 없어 나오지 않는다
     @Query("select h.id from Handover h where h.due <= :now and h.status <> 'closed' order by h.due, h.id")
     List<Long> findDueIds(OffsetDateTime now);
