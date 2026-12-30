@@ -161,9 +161,9 @@ class CloseRepositoryIntegrationTest {
         assertTrue(handovers.findDueIds(now).contains(id));
 
         h.due = now.plusDays(1);
-        assertTrue(h.active(now));
+        assertTrue(h.isActive(now));
         h.close();
-        assertFalse(h.active(now));
+        assertFalse(h.isActive(now));
         h.due = now.minusSeconds(1);
         handovers.flush();
         assertFalse(handovers.findDueIds(now).contains(id));

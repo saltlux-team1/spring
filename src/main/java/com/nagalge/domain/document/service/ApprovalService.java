@@ -28,7 +28,6 @@ import static com.nagalge.global.exception.ErrorCode.*;
 @RequiredArgsConstructor
 public class ApprovalService {
 
-    private static final String HANDOVER_APPROVED = "approved";     // 건의 상태. 승인 요청의 상태와 다르다
     private static final String ALREADY_DONE = "already_done";
     private static final int FIRST_VERSION = 1;
     private static final ZoneOffset KST = ZoneOffset.ofHours(9);
@@ -122,7 +121,7 @@ public class ApprovalService {
         checkSelfApproval(member, handover, request);
 
         // 건 상태, 최초 승인일, 기한, 감사 기록, 공개 알림
-        handoverService.review(member, handover.id(), HANDOVER_APPROVED);
+        handoverService.review(member, handover.id(), Handover.APPROVED);
 
         // 요청을 승인으로 바꾸고, 요청본 내용으로 승인본 v1을 만든다
         request.approve(Long.valueOf(member.id()), handover.approved);
@@ -144,14 +143,14 @@ public class ApprovalService {
     // 직접 작성으로 전환한 건만 자기가 쓴 글을 승인할 수 있다
     private static void checkSelfApproval(Member member, Handover handover, ApprovalRequest request) {
         boolean ownWriting = Long.valueOf(member.id()).equals(request.getRequestedBy());
-        if (ownWriting && !handover.direct()) throw new BusinessException(SELF_APPROVAL_FORBIDDEN);
+        if (ownWriting && !handover.isDirect()) throw new BusinessException(SELF_APPROVAL_FORBIDDEN);
     }
 
     // 건이 없거나 볼 수 없으면 404, 볼 수 있지만 C가 아니면 403
     private Handover findOwned(String handoverId, Member member) {
         Handover handover = handoverRepository.find(handoverId);
 
-        if (handover == null || !handover.active(sessions.now()) || handover.role(member) == null) {
+        if (handover == null || !handover.isActive(sessions.now()) || handover.role(member) == null) {
             throw new BusinessException(NOT_FOUND);
         }
         if (!handover.owner().equals(member)) throw new BusinessException(FORBIDDEN);
@@ -166,7 +165,7 @@ public class ApprovalService {
                 handover.status,
                 FIRST_VERSION,
                 handover.approved.withOffsetSameInstant(KST),
-                handover.direct(),
+                handover.isDirect(),
                 notice);
     }
 

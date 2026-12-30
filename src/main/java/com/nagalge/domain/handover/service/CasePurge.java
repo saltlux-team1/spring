@@ -25,7 +25,7 @@ public class CasePurge {
         handoverRepository.lockHandover(Long.parseLong(handoverId));
         Handover handover = handoverRepository.find(handoverId);
         if (handover == null) return;
-        if (!handover.closed() || !handover.company.id().equals(companyId)) {
+        if (!handover.isClosed() || !handover.company.id().equals(companyId)) {
             throw new IllegalStateException("종료되지 않았거나 회사가 다른 건은 지울 수 없음");
         }
 

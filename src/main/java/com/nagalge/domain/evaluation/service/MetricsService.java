@@ -1,5 +1,6 @@
 package com.nagalge.domain.evaluation.service;
 
+import com.nagalge.domain.account.entity.Member;
 import com.nagalge.domain.account.service.Sessions;
 import com.nagalge.domain.evaluation.dto.MetricsDto.Metrics;
 import com.nagalge.domain.evaluation.repository.MetricsRepository;
@@ -13,14 +14,13 @@ import org.springframework.transaction.annotation.Transactional;
 @Transactional
 @RequiredArgsConstructor
 public class MetricsService {
-    private static final String SUPER_ADMIN = "super_admin";
 
     private final Sessions sessions;
     private final MetricsRepository metricsRepository;
 
     /** API-059 운영 지표 (METRIC-002). 회사 관리자도 자기 회사 지표를 볼 수 없다 */
     public Metrics get(String token) {
-        sessions.current(token).require(SUPER_ADMIN);
+        sessions.current(token).checkRole(Member.SUPER_ADMIN);
 
         MetricsRepository.HandoverTotals totals = metricsRepository.findHandoverTotals();
         return new Metrics(

@@ -68,7 +68,7 @@ public class NotificationService {
     }
 
     private boolean isVisible(Notification notification, Member member) {
-        return !member.ended()
+        return !member.isEnded()
                 && member.id().equals(notification.memberId)
                 && !notification.sendAt.isAfter(sessions.now());
     }

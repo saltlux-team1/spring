@@ -8,6 +8,7 @@ import com.nagalge.domain.aicall.repository.AiCallRepository;
 import com.nagalge.domain.evidence.dto.EvidenceDto.EvidenceKind;
 import com.nagalge.domain.evidence.dto.EvidenceDto.EvidenceRef;
 import com.nagalge.domain.handover.entity.Handover;
+import com.nagalge.domain.handover.entity.HandoverAccess;
 import com.nagalge.domain.handover.repository.HandoverRepository;
 import com.nagalge.domain.inquiry.dto.BetaAnswerDto;
 import com.nagalge.domain.inquiry.dto.BetaAnswerDto.CreateAnswer;
@@ -44,7 +45,6 @@ import java.util.stream.Collectors;
 public class BetabotService {
     private static final int MAX_QUESTION = 1000;   // AI 서버의 beta_question_max_chars 와 같은 값
     private static final int MAX_HISTORY = 6;       // AI 서버에 같이 보내는 앞 질문과 답의 수
-    private static final String SUCCESSOR = "successor";
     private static final Set<ErrorCode> OUTAGES =
             EnumSet.of(AI_UNAVAILABLE, AI_PROVIDER_LIMIT, AI_PROVIDER_UNCONFIGURED, AI_TIMEOUT);
 
@@ -306,11 +306,11 @@ public class BetabotService {
     private Handover checkPublished(Member member, String handoverId) {
 
         Handover handover = handoverRepository.find(handoverId);
-        if (handover == null || !handover.active(sessions.now())) throw new BusinessException(NOT_FOUND);
+        if (handover == null || !handover.isActive(sessions.now())) throw new BusinessException(NOT_FOUND);
 
         String role = handover.role(member);
         if (role == null) throw new BusinessException(NOT_FOUND);
-        if (!role.equals(SUCCESSOR)) throw new BusinessException(FORBIDDEN);
+        if (!role.equals(HandoverAccess.SUCCESSOR)) throw new BusinessException(FORBIDDEN);
         if (handover.approved == null) throw new BusinessException(NOT_PUBLISHED);
 
         return handover;

@@ -80,7 +80,7 @@ public class EvidenceService {
     private void checkHandover(Scope scope) {
         Handover handover = handoverRepository.find(scope.handoverId());
 
-        if (handover == null || !handover.active(OffsetDateTime.now())) {
+        if (handover == null || !handover.isActive(OffsetDateTime.now())) {
             throw new BusinessException(ErrorCode.HANDOVER_UNAVAILABLE);
         }
         if (!handover.company.id().equals(scope.companyId())) {

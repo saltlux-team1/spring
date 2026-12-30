@@ -31,5 +31,5 @@ public interface HandoverRepository extends JpaRepository<Handover, Long> {
             select cast(id as text) as "jobId", error_code as "code" from jobs
             where handover_id = :id and error_code is not null order by id
             """, nativeQuery = true)
-    List<FailedJob> failures(long id);
+    List<FailedJob> findFailures(long id);
 }

@@ -28,8 +28,6 @@ import java.util.UUID;
 @Transactional(propagation = Propagation.MANDATORY)     // 건을 잠그고 권한을 확인한 MaterialService 안에서만 쓴다
 @RequiredArgsConstructor
 public class MaterialDeleteService {
-    private static final String COLLECTING = "collecting";
-
     private final HandoverMaterialRepository handoverMaterialRepository;
     private final MaterialDeleteRepository materialDeleteRepository;
     private final MaterialJobRepository materialJobRepository;
@@ -50,14 +48,14 @@ public class MaterialDeleteService {
 
         remove(material);
         enqueueJobs(material, clearedCount > 0);
-        handover.materialStatus = COLLECTING;
+        handover.materialStatus = Handover.MATERIAL_COLLECTING;
 
         // 기록에 실패하면 위 삭제도 모두 취소된다
         auditService.record(
                 member, handover.company.id(), "deleted", handover.id(), "material", Long.toString(materialId), key);
         deleteOriginalAfterCommit(material.getStoragePath());
 
-        return new MaterialDto.DeleteResponse(Long.toString(materialId), clearedCount, COLLECTING);
+        return new MaterialDto.DeleteResponse(Long.toString(materialId), clearedCount, Handover.MATERIAL_COLLECTING);
     }
 
     private void remove(HandoverMaterial material) {

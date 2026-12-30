@@ -36,12 +36,12 @@ public class FormService {
     /** API-011 표준 양식 보기 */
     public Response get(String memberId) {
         Member member = sessions.current(memberId);
-        if (!member.has("company_admin")) member.require("supervisor");
+        if (!member.has(Member.COMPANY_ADMIN)) member.checkRole(Member.SUPERVISOR);
         return new Response(formRepository.get(member.company.id(), null));
     }
 
     public FormVersion source(Member supervisor, Integer version) {
-        supervisor.require("supervisor");
+        supervisor.checkRole(Member.SUPERVISOR);
         FormVersion form = formRepository.find(supervisor.company.id(), version);
         if ((version == null) != (form == null)) throw new BusinessException(VALIDATION_FAILED);
         return form;
@@ -50,7 +50,7 @@ public class FormService {
     /** API-012 표준 양식 만들기 */
     public Response create(String memberId, UUID key, Input input) {
         Member member = sessions.current(memberId);
-        member.require("company_admin");
+        member.checkRole(Member.COMPANY_ADMIN);
         return sessions.once(
                 member, "form", key, input, Response.class, () -> saveVersion(member, input, true));
     }
@@ -58,7 +58,7 @@ public class FormService {
     /** API-013 표준 양식 고치기 (새 버전) */
     public Response update(String memberId, Input input) {
         Member member = sessions.current(memberId);
-        member.require("company_admin");
+        member.checkRole(Member.COMPANY_ADMIN);
         return saveVersion(member, input, false);
     }
 
