@@ -41,6 +41,10 @@ dependencies {
     implementation 'org.jsoup:jsoup:1.24.1'
     implementation 'org.eclipse.angus:angus-mail'
 
+    // 인수인계서 파일 만들기: Word와 Excel, PDF. OpenPDF 4.x는 Java 25가 필요해서 3.x를 쓴다
+    implementation 'org.apache.poi:poi-ooxml:6.0.1'
+    implementation 'com.github.librepdf:openpdf:3.0.8'
+
     // 자료 원본 저장 (S3)
     implementation platform('software.amazon.awssdk:bom:2.61.8')
     implementation 'software.amazon.awssdk:s3'

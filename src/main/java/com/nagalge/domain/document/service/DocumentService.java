@@ -10,6 +10,7 @@ import com.nagalge.domain.document.dto.DocumentDto.DocumentSection;
 import com.nagalge.domain.document.repository.DocumentQueryRepository;
 import com.nagalge.domain.document.repository.DocumentQueryRepository.DocumentRow;
 import com.nagalge.domain.handover.entity.Handover;
+import com.nagalge.domain.handover.entity.HandoverAccess;
 import com.nagalge.domain.handover.repository.HandoverRepository;
 import com.nagalge.global.exception.BusinessException;
 import lombok.RequiredArgsConstructor;
@@ -23,7 +24,7 @@ import java.util.List;
 
 import static com.nagalge.global.exception.ErrorCode.*;
 
-/** API-039 최신 승인본 보기 (DOC-002) */
+/** API-039 최신 승인본 보기, API-040에 쓸 승인본 읽기 (DOC-002) */
 @Service
 @RequiredArgsConstructor
 public class DocumentService {
@@ -39,8 +40,26 @@ public class DocumentService {
     @Transactional(readOnly = true)
     public Document get(String memberId, String handoverId) {
         Member member = sessions.currentForRead(memberId);
-        Handover handover = findPublished(handoverId, member);
+        Handover handover = findVisible(handoverId, member);
+        checkPublished(handover);
 
+        return findDocument(handover);
+    }
+
+    /** API-040 파일로 만들 최신 승인본. 이 건의 B만 읽는다 */
+    @Transactional(readOnly = true)
+    public Document getForDownload(String memberId, String handoverId) {
+
+        return findDocument(findDownloadable(memberId, handoverId));
+    }
+
+    /** API-040 지금도 내려받을 수 있는지 확인. 파일을 보내는 동안 되풀이해서 부른다 */
+    @Transactional(readOnly = true)
+    public void checkDownloadable(String memberId, String handoverId) {
+        findDownloadable(memberId, handoverId);
+    }
+
+    private Document findDocument(Handover handover) {
         DocumentRow document = documentQueryRepository
                 .findLatest(Long.parseLong(handover.company.id()), Long.parseLong(handover.id()))
                 .orElseThrow(() -> new BusinessException(NOT_PUBLISHED));
@@ -48,16 +67,28 @@ public class DocumentService {
         return toDocument(handover, document);
     }
 
-    // 볼 수 없는 사람이 409를 보고 건이 있는 것을 알지 못하게, 권한을 확인한 뒤에 공개 여부를 본다
-    private Handover findPublished(String handoverId, Member member) {
+    private Handover findDownloadable(String memberId, String handoverId) {
+        Member member = sessions.currentForRead(memberId);
+        Handover handover = findVisible(handoverId, member);
+        if (!HandoverAccess.SUCCESSOR.equals(handover.role(member))) throw new BusinessException(FORBIDDEN);
+        checkPublished(handover);
+
+        return handover;
+    }
+
+    // 볼 수 없는 사람이 409를 보고 건이 있는 것을 알지 못하게, 공개 여부보다 먼저 확인한다
+    private Handover findVisible(String handoverId, Member member) {
         Handover handover = handoverRepository.find(handoverId);
         if (handover == null || !handover.isActive(sessions.now())) throw new BusinessException(NOT_FOUND);
 
         // 이 건의 A·A'·B·C는 모두 볼 수 있다. 다른 회사, 접근이 끝난 A·A'는 역할이 null이다
         if (handover.role(member) == null) throw new BusinessException(NOT_FOUND);
-        if (handover.approved == null) throw new BusinessException(NOT_PUBLISHED);
 
         return handover;
+    }
+
+    private static void checkPublished(Handover handover) {
+        if (handover.approved == null) throw new BusinessException(NOT_PUBLISHED);
     }
 
     private Document toDocument(Handover handover, DocumentRow document) {
